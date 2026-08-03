@@ -1,0 +1,20 @@
+{
+  "name": "joga10-firebase-emulator-tests",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node scripts/run-emulator-tests.mjs",
+    "migrate:partidas": "node scripts/migrate-v1-partidas.mjs",
+    "verify:rules": "node scripts/verify-rules-version.mjs"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^5.0.0",
+    "async": "^3.2.6",
+    "firebase": "^12.1.0",
+    "firebase-admin": "^13.4.0",
+    "firebase-tools": "^14.11.2"
+  }
+}

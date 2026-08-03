@@ -2,27 +2,14 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
-class EnderecoViaCep {
-  final String cep;
-  final String logradouro;
-  final String bairro;
-  final String cidade;
-  final String uf;
+import 'package:joga_10/domain/contracts/via_cep_contract.dart';
 
-  const EnderecoViaCep({
-    required this.cep,
-    required this.logradouro,
-    required this.bairro,
-    required this.cidade,
-    required this.uf,
-  });
-}
-
-class ViaCepService {
+class ViaCepService implements ViaCepContract {
   final http.Client _client;
 
   ViaCepService({http.Client? client}) : _client = client ?? http.Client();
 
+  @override
   Future<EnderecoViaCep?> buscar(String cep) async {
     final digits = cep.replaceAll(RegExp(r'\D'), '');
     if (digits.length != 8) return null;
@@ -43,5 +30,6 @@ class ViaCepService {
     );
   }
 
+  @override
   void dispose() => _client.close();
 }

@@ -1,0 +1,8 @@
+{
+  "version": "2026.08.03-2",
+  "projectId": "demo-joga10",
+  "sha256": {
+    "firestore.rules": "983371cceac95df809bd8dc74314012b560efe230fc572dbdaf25e1a38f2b47a",
+    "storage.rules": "8ce707c3abc6daaf897ea55e06b6a6e346973c86a073bae27d3b06e8724e018b"
+  }
+}

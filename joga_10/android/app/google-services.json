@@ -22,6 +22,14 @@
           }
         },
         {
+          "client_id": "422077123956-u0qs1bad8osvvu3e62lpisg2j9aikibl.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "br.com.joga10.app",
+            "certificate_hash": "7b450b18dce71114684e88d1a7ab9ffe91648ca8"
+          }
+        },
+        {
           "client_id": "422077123956-g2cugt559mb55q8pv9fs1ie497rpeph5.apps.googleusercontent.com",
           "client_type": 3
         }

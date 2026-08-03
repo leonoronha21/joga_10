@@ -190,7 +190,22 @@ class UsuarioRepository implements UsuarioRepositoryContract {
         SetOptions(merge: true),
       );
       await batch.commit();
-      return true;
+      final confirmados = await Future.wait([
+        firestore
+            .collection('usuarios')
+            .doc(uid)
+            .get(const GetOptions(source: Source.server)),
+        firestore
+            .collection('usuariosPublicos')
+            .doc(uid)
+            .get(const GetOptions(source: Source.server)),
+      ]);
+      final dadosPrivados = confirmados[0].data();
+      final dadosPublicos = confirmados[1].data();
+      return confirmados.every((documento) => documento.exists) &&
+          dadosPrivados?['firebaseUid'] == uid &&
+          dadosPrivados?['primeiroNome'] == primeiroNome.trim() &&
+          dadosPublicos?['primeiroNome'] == primeiroNome.trim();
     }
     if (id == LocalDemoData.adminId) return true;
     final conn = await _conn;
@@ -224,12 +239,15 @@ class UsuarioRepository implements UsuarioRepositoryContract {
 
   /// Perfil completo (com endereço) da sessão Google, lido de `usuarios/{uid}`.
   /// Usado para pré-preencher o formulário de dados cadastrais.
+  @override
   Future<Usuario?> perfilFirestore() async {
     if (!FirestoreCompatIds.habilitado) return null;
     final uid = FirestoreCompatIds.usuarioUid;
     if (uid == null) return null;
-    final doc =
-        await FirebaseFirestore.instance.collection('usuarios').doc(uid).get();
+    final doc = await FirebaseFirestore.instance
+        .collection('usuarios')
+        .doc(uid)
+        .get(const GetOptions(source: Source.server));
     if (!doc.exists) return null;
     final m = doc.data() ?? const {};
     return Usuario(
@@ -286,6 +304,7 @@ class UsuarioRepository implements UsuarioRepositoryContract {
 
   /// Salva a URL da foto de perfil (storage externo). No Firestore grava em
   /// `usuarios/{uid}.fotoUrl`; na sessão local guarda em memória (demo).
+  @override
   Future<void> salvarFotoUrl(int id, String url,
       {bool verificada = false, double? score}) async {
     if (FirestoreCompatIds.habilitado) {
@@ -322,6 +341,7 @@ class UsuarioRepository implements UsuarioRepositoryContract {
   }
 
   /// Busca a URL da foto de perfil (Firestore `usuarios/{uid}` ou demo local).
+  @override
   Future<String?> buscarFotoUrl(int id) async {
     if (FirestoreCompatIds.habilitado) {
       final uid = FirestoreCompatIds.usuarioUid;

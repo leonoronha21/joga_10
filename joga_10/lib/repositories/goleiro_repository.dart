@@ -73,7 +73,6 @@ class GoleiroRepository {
         {
           'usuarioId': uid,
           'nome': usuario?.nomeCompleto ?? 'Goleiro',
-          'contato': usuario?.contato,
           'cidade': cidade?.trim(),
           'precoJogo': preco,
           'nivel': nivel,
@@ -168,7 +167,8 @@ class GoleiroRepository {
       String? partidaQuadra;
       DateTime? partidaData;
       if (partidaId != null) {
-        final partidaDocId = FirestoreCompatIds.documento('partidas', partidaId);
+        final partidaDocId =
+            FirestoreCompatIds.documento('partidas', partidaId);
         if (partidaDocId != null) {
           final partida =
               await _firestore.collection('partidas').doc(partidaDocId).get();
@@ -179,7 +179,14 @@ class GoleiroRepository {
         }
       }
 
-      await _firestore.collection('contratacoesGoleiro').add({
+      final partidaDocumentoId = partidaId == null
+          ? null
+          : FirestoreCompatIds.documento('partidas', partidaId);
+      final contratacaoId =
+          '${solicitanteUid}_${goleiroUid}_${partidaDocumentoId ?? 'avulsa'}';
+      final ref =
+          _firestore.collection('contratacoesGoleiro').doc(contratacaoId);
+      await ref.set({
         'goleiroId': goleiroUid,
         'goleiroUid': goleiroUid,
         'solicitanteId': solicitanteUid,
@@ -191,7 +198,11 @@ class GoleiroRepository {
         'status': ContratacaoStatus.pendente,
         'ambiente': 'DEMO',
         'criadoEm': FieldValue.serverTimestamp(),
-      });
+        'atualizadoEm': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: false));
+      if (!(await ref.get()).exists) {
+        throw StateError('Não foi possível confirmar a contratação.');
+      }
       return;
     }
     if (solicitanteId == LocalDemoData.adminId || goleiroId < 0) return;
@@ -268,7 +279,13 @@ class GoleiroRepository {
     if (FirestoreCompatIds.habilitado) {
       final doc = await _contratacaoDocPorId(contratacaoId);
       if (doc == null) return;
-      await doc.reference.update({'status': status});
+      await doc.reference.update({
+        'status': status,
+        'atualizadoEm': FieldValue.serverTimestamp(),
+      });
+      if ((await doc.reference.get()).data()?['status'] != status) {
+        throw StateError('Não foi possível confirmar a resposta.');
+      }
       return;
     }
     if (contratacaoId < 0) return;
@@ -287,25 +304,23 @@ class GoleiroRepository {
     final m = doc.data() ?? const {};
     return Goleiro(
       id: FirestoreCompatIds.registrar('goleiros', doc.id),
-      usuarioId:
-          usuarioId ?? FirestoreCompatIds.registrar('usuarios', doc.id),
+      usuarioId: usuarioId ?? FirestoreCompatIds.registrar('usuarios', doc.id),
       nome: (m['nome'] as String?)?.trim() ?? 'Goleiro',
       cidade: m['cidade'] as String?,
       precoJogo: (m['precoJogo'] as num?)?.toDouble() ?? 0,
       nivel: (m['nivel'] as num?)?.toInt() ?? 3,
       disponivel: (m['disponivel'] as bool?) ?? true,
       observacao: m['observacao'] as String?,
-      contato: m['contato'] as String?,
+      contato: null,
     );
   }
 
   Future<DocumentSnapshot<Map<String, dynamic>>?> _goleiroDocPorId(
       int id) async {
-    final docs = await _firestore.collection('goleiros').get();
-    for (final d in docs.docs) {
-      if (FirestoreCompatIds.registrar('goleiros', d.id) == id) return d;
-    }
-    return null;
+    final conhecido = FirestoreCompatIds.documento('goleiros', id);
+    if (conhecido == null) return null;
+    final doc = await _firestore.collection('goleiros').doc(conhecido).get();
+    return doc.exists ? doc : null;
   }
 
   Future<DocumentSnapshot<Map<String, dynamic>>?> _contratacaoDocPorId(
@@ -315,12 +330,6 @@ class GoleiroRepository {
     if (conhecido != null) {
       final d = await ref.doc(conhecido).get();
       if (d.exists) return d;
-    }
-    final docs = await ref.get();
-    for (final d in docs.docs) {
-      if (FirestoreCompatIds.registrar('contratacoesGoleiro', d.id) == id) {
-        return d;
-      }
     }
     return null;
   }

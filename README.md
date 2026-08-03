@@ -1,55 +1,77 @@
-# Joga 10
+# Joga10
 
-Aplicativo Flutter para organizar partidas, encontrar quadras, montar escalacoes,
-acompanhar placares e interagir com outros jogadores.
+Aplicativo Flutter para organizar partidas, encontrar locais esportivos, montar
+escalações, acompanhar placares e interagir com outros jogadores.
 
-## Arquitetura Atual
+## Produto ativo
 
-Esta versao do app usa uma arquitetura de MVP academico/local:
-
-- Flutter como cliente principal.
-- Repositorios Dart em `joga_10/lib/repositories/`.
-- Conexao direta com PostgreSQL via package `postgres`.
-- Sessao local com `shared_preferences`.
-- Senhas armazenadas como hash BCrypt.
-
-O backend Spring Boot antigo permanece fora do fluxo principal desta versao. Para
-producao, o caminho recomendado e voltar a ter uma API entre o app e o banco,
-mantendo credenciais e regras sensiveis no servidor.
-
-## Estrutura
+O app ativo está em [`joga_10/`](joga_10/) e usa Flutter + Firebase. Firebase
+Auth é a autoridade de identidade e o Firestore é o banco alvo. O backend Java,
+os scripts PostgreSQL e o acesso SQL direto permanecem apenas como legado e
+referência de regras antigas; não são a arquitetura de release.
 
 ```text
-joga_10/
-  lib/
-    app.dart
-    db/
-    model/
-    pages/
-    repositories/
-    services/
-    theme/
-    util/
-    widgets/
+Flutter UI
+  -> application/use_cases
+    -> domain/contracts
+      -> adapters Firebase
+        -> Auth / Firestore / Storage
 ```
 
-## Rodar o App
+A migração arquitetural é incremental. Consulte a
+[arquitetura vigente](joga_10/docs/architecture.md) e a
+[Base de Conhecimento](joga_10/docs/base-conhecimento/README.md) antes de
+alterar um fluxo.
+
+## Executar
 
 ```powershell
 cd joga_10
 flutter pub get
+
+# Firebase configurado
 flutter run
+
+# Firebase Local Emulator Suite, somente debug
+flutter run --dart-define=JOGA10_BACKEND=emulator
+
+# Dados locais históricos, somente debug
+flutter run --dart-define=JOGA10_BACKEND=demo
 ```
 
-## Banco de Dados
+## Verificar
 
-Os scripts do banco ficam no diretorio `../db` do projeto completo. A ordem base
-de execucao e:
+```powershell
+dart format --output=none --set-exit-if-changed .
+flutter analyze
+flutter test
 
-```text
-00_init -> 01_schema -> 02_seed -> 03_features -> 04_escalacao
--> 05_campeonatos -> 06_goleiros -> 07_placar -> 08_foto_elenco
+cd firebase_tests
+npm.cmd test
 ```
 
-Para Android Emulator, o host padrao em `lib/db/db_config.dart` e `10.0.2.2`.
-Em celular fisico, altere para o IP da maquina na rede.
+Testes Firebase devem usar exclusivamente o projeto isolado `demo-joga10`.
+Nunca use produção como ambiente de teste.
+
+## Release Android
+
+O comando correto, executado na pasta que contém `pubspec.yaml`, é:
+
+```powershell
+cd joga_10
+flutter build apk --release
+```
+
+Uma release exige assinatura própria em `android/key.properties` e um keystore
+fora do Git. O projeto bloqueia deliberadamente qualquer fallback para a chave
+debug. Veja o [guia de build e release](joga_10/docs/base-conhecimento/operacao-build-release.md).
+
+Gerar um APK não substitui os gates de testes, regras Firebase, QA e segurança.
+
+## Documentação
+
+- [Base de Conhecimento](joga_10/docs/base-conhecimento/README.md)
+- [Arquitetura](joga_10/docs/architecture.md)
+- [Migração Firebase](joga_10/docs/firebase_migration.md)
+- [Evidências da equipe](joga_10/docs/equipe-desenvolvimento/)
+- [Configuração Google Maps](joga_10/docs/google_maps_setup.md)

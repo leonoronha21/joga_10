@@ -26,6 +26,8 @@ abstract interface class UsuarioRepositoryContract {
 
   Future<Usuario?> buscarPorEmail(String email);
 
+  Future<Usuario?> perfilFirestore();
+
   Future<bool> atualizar({
     required int id,
     required String primeiroNome,
@@ -46,4 +48,13 @@ abstract interface class UsuarioRepositoryContract {
   });
 
   Future<Uint8List?> buscarFoto(int id);
+
+  Future<String?> buscarFotoUrl(int id);
+
+  Future<void> salvarFotoUrl(
+    int id,
+    String url, {
+    bool verificada = false,
+    double? score,
+  });
 }

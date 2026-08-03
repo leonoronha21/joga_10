@@ -58,18 +58,35 @@ class PostagemRepository {
       if (uid == null) return const [];
       final amigos =
           await AmizadeRepository(firestore: _firestore).uidsAmigos();
-      final autores = <String>{uid, ...amigos}.toList();
       final colecao = _firestore.collection('postagens');
-      final List<QueryDocumentSnapshot<Map<String, dynamic>>> docs;
-      if (autores.length <= 10) {
-        docs = (await colecao.where('autorId', whereIn: autores).get()).docs;
-      } else {
-        docs = (await colecao.get())
-            .docs
-            .where((doc) => autores.contains(doc.data()['autorId']))
-            .toList();
+      final consultas = <Future<QuerySnapshot<Map<String, dynamic>>>>[
+        colecao.where('autorId', isEqualTo: uid).get(),
+        colecao
+            .where('visibilidade', isEqualTo: VisibilidadePostagem.amigos)
+            .where('visivelPara', arrayContains: uid)
+            .get(),
+      ];
+      // whereIn tem limite; dividir evita fallback para scan da coleção.
+      for (var inicio = 0; inicio < amigos.length; inicio += 10) {
+        final fim = (inicio + 10 < amigos.length) ? inicio + 10 : amigos.length;
+        consultas.add(
+          colecao
+              .where('autorId', whereIn: amigos.sublist(inicio, fim))
+              .where(
+                'visibilidade',
+                isEqualTo: VisibilidadePostagem.publico,
+              )
+              .get(),
+        );
       }
-      final posts = docs.map((doc) => _postagemDeDoc(doc, uid)).toList();
+      final resultados = await Future.wait(consultas);
+      final docs = <String, QueryDocumentSnapshot<Map<String, dynamic>>>{};
+      for (final resultado in resultados) {
+        for (final documento in resultado.docs) {
+          docs[documento.id] = documento;
+        }
+      }
+      final posts = docs.values.map((doc) => _postagemDeDoc(doc, uid)).toList();
       posts.sort((a, b) => b.criadoEm.compareTo(a.criadoEm));
       return posts;
     }
@@ -102,12 +119,12 @@ class PostagemRepository {
     if (FirestoreCompatIds.habilitado) {
       final uid = FirestoreCompatIds.usuarioUid;
       if (uid == null) return const [];
-      final docs = await _firestore.collection('postagens').get();
-      final posts = docs.docs
-          .map((doc) => _postagemDeDoc(doc, uid))
-          .where((post) => post.publica)
-          .toList();
-      posts.sort((a, b) => b.criadoEm.compareTo(a.criadoEm));
+      final docs = await _firestore
+          .collection('postagens')
+          .where('visibilidade', isEqualTo: VisibilidadePostagem.publico)
+          .orderBy('criadoEm', descending: true)
+          .get();
+      final posts = docs.docs.map((doc) => _postagemDeDoc(doc, uid)).toList();
       return posts;
     }
     if (meuId == LocalDemoData.adminId) {
@@ -143,6 +160,9 @@ class PostagemRepository {
 
     if (FirestoreCompatIds.habilitado) {
       final uid = FirestoreCompatIds.usuarioUid;
+      if (uid == null) {
+        throw StateError('Entre na sua conta para publicar.');
+      }
       final amigos = visibilidade == VisibilidadePostagem.amigos
           ? await AmizadeRepository(firestore: _firestore).uidsAmigos()
           : <String>[];
@@ -154,7 +174,7 @@ class PostagemRepository {
         'partidaIdCompat': partidaId,
         'tipo': tipo,
         'visibilidade': visibilidade,
-        'visivelPara': <String>{if (uid != null) uid, ...amigos}.toList(),
+        'visivelPara': <String>{uid, ...amigos}.toList(),
         'atividadeModalidade': partida?.modalidade,
         'atividadeLocal': partida?.quadraNome ?? partida?.estabelecimentoNome,
         'atividadeDataHora':
@@ -168,6 +188,10 @@ class PostagemRepository {
         'ambiente': 'DEMO',
         'criadoEm': FieldValue.serverTimestamp(),
       });
+      final persistida = await ref.get();
+      if (!persistida.exists) {
+        throw StateError('Não foi possível confirmar a publicação.');
+      }
       return FirestoreCompatIds.registrar('postagens', ref.id);
     }
 
@@ -313,10 +337,6 @@ class PostagemRepository {
     if (conhecido != null) {
       final doc = await ref.doc(conhecido).get();
       if (doc.exists) return doc;
-    }
-    final docs = await ref.get();
-    for (final doc in docs.docs) {
-      if (FirestoreCompatIds.registrar('postagens', doc.id) == id) return doc;
     }
     return null;
   }

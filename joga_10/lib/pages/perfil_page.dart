@@ -12,8 +12,6 @@ import 'package:joga_10/pages/goleiros_page.dart';
 import 'package:joga_10/pages/minha_jornada_page.dart';
 import 'package:joga_10/pages/privacidade_page.dart';
 import 'package:joga_10/pages/sobre_page.dart';
-import 'package:joga_10/repositories/usuario_repository.dart';
-import 'package:joga_10/services/sessao.dart';
 import 'package:joga_10/theme/app_colors.dart';
 import 'package:joga_10/widgets/common.dart';
 
@@ -25,12 +23,17 @@ class PerfilPage extends StatefulWidget {
 }
 
 class _PerfilPageState extends State<PerfilPage> {
-  Usuario? get _usuario => Sessao.instance.atual;
+  late AppDependencies _dependencies;
+  bool _dependenciesReady = false;
+  Usuario? get _usuario => _dependencies.sessao.atual;
   String? _fotoUrl;
 
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_dependenciesReady) return;
+    _dependencies = AppDependenciesScope.of(context);
+    _dependenciesReady = true;
     _carregarFoto();
   }
 
@@ -38,9 +41,11 @@ class _PerfilPageState extends State<PerfilPage> {
     final id = _usuario?.id;
     if (id == null) return;
     try {
-      final url = await UsuarioRepository().buscarFotoUrl(id);
+      final url = await _dependencies.usuarios.buscarFotoUrl(id);
       if (mounted) setState(() => _fotoUrl = url);
-    } catch (_) {}
+    } catch (error) {
+      debugPrint('profile_photo_read_failed type=${error.runtimeType}');
+    }
   }
 
   Future<void> _alterarFoto() async {
@@ -66,7 +71,7 @@ class _PerfilPageState extends State<PerfilPage> {
   }
 
   Future<void> _sair() async {
-    final dependencies = AppDependenciesScope.of(context);
+    final dependencies = _dependencies;
     final ok = await showDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
@@ -86,9 +91,19 @@ class _PerfilPageState extends State<PerfilPage> {
     );
     if (ok != true) return;
     try {
-      await dependencies.autenticacaoFirebase.sair();
-    } catch (_) {}
-    await Sessao.instance.sair();
+      if (dependencies.backend.isFirebase) {
+        await dependencies.autenticacaoFirebase.sair();
+      }
+      await dependencies.sessao.sair();
+    } catch (error) {
+      debugPrint('logout_failed type=${error.runtimeType}');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Nao foi possivel encerrar a sessao.')),
+        );
+      }
+      return;
+    }
     if (!mounted) return;
     Navigator.pushAndRemoveUntil(
       context,
@@ -100,15 +115,11 @@ class _PerfilPageState extends State<PerfilPage> {
   @override
   Widget build(BuildContext context) {
     final u = _usuario;
-    final dependencies = AppDependenciesScope.of(context);
+    final dependencies = _dependencies;
     final fotosHabilitadas = dependencies.midia.uploadsHabilitados;
-    final isAdmin = u?.isAdmin == true || Sessao.instance.isAdminLocal;
-    var firebaseAutenticado = false;
-    if (isAdmin) {
-      try {
-        firebaseAutenticado = dependencies.autenticacaoFirebase.autenticado;
-      } catch (_) {}
-    }
+    final isAdmin = dependencies.backend.isDemo && u?.isAdmin == true;
+    final firebaseAutenticado = dependencies.backend.isFirebase &&
+        dependencies.autenticacaoFirebase.autenticado;
     return Column(
       children: [
         GradientHeader(
@@ -166,17 +177,19 @@ class _PerfilPageState extends State<PerfilPage> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
             children: [
-              if (isAdmin)
+              if (isAdmin || firebaseAutenticado)
                 _item(
                   icon: firebaseAutenticado
                       ? Icons.cloud_done_outlined
                       : Icons.cloud_off_outlined,
                   titulo: firebaseAutenticado
                       ? 'Firebase conectado'
-                      : 'Sessão demonstrativa local',
+                      : 'Sessao demonstrativa local',
                   subtitulo: firebaseAutenticado
-                      ? 'Perfil, locais e partidas sincronizados'
-                      : 'Diagnóstico de conexão do ambiente',
+                      ? (fotosHabilitadas
+                          ? 'Conta pronta para os recursos habilitados'
+                          : 'Uploads de imagens indisponiveis neste ambiente')
+                      : 'Dados locais habilitados somente em debug',
                   onTap: () {},
                 ),
               _item(

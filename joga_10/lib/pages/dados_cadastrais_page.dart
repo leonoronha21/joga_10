@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_masked_text2/flutter_masked_text2.dart';
 
+import 'package:joga_10/core/app_dependencies.dart';
+import 'package:joga_10/domain/contracts/sessao_contract.dart';
+import 'package:joga_10/domain/contracts/usuario_repository_contract.dart';
+import 'package:joga_10/domain/contracts/via_cep_contract.dart';
 import 'package:joga_10/model/Usuario.dart';
-import 'package:joga_10/repositories/usuario_repository.dart';
-import 'package:joga_10/services/sessao.dart';
-import 'package:joga_10/services/via_cep_service.dart';
 import 'package:joga_10/theme/app_colors.dart';
 
 class DadosCadastraisPage extends StatefulWidget {
@@ -18,8 +19,10 @@ class _DadosCadastraisPageState extends State<DadosCadastraisPage> {
   static const String _cidadeFixa = 'Porto Alegre';
 
   final _formKey = GlobalKey<FormState>();
-  final _repo = UsuarioRepository();
-  final _viaCep = ViaCepService();
+  late UsuarioRepositoryContract _repo;
+  late SessaoContract _sessao;
+  late ViaCepContract _viaCep;
+  bool _dependenciesReady = false;
 
   late final TextEditingController _primeiroNome;
   late final TextEditingController _segundoNome;
@@ -36,14 +39,32 @@ class _DadosCadastraisPageState extends State<DadosCadastraisPage> {
   @override
   void initState() {
     super.initState();
-    final u = Sessao.instance.atual;
-    _primeiroNome = TextEditingController(text: u?.primeiroNome ?? '');
-    _segundoNome = TextEditingController(text: u?.segundoNome ?? '');
-    _contato = TextEditingController(text: u?.contato ?? '');
-    _bairro = TextEditingController(text: u?.bairro ?? '');
-    _rua = TextEditingController(text: u?.rua ?? '');
-    _numero = TextEditingController(text: u?.numero ?? '');
-    _complemento = TextEditingController(text: u?.complemento ?? '');
+    _primeiroNome = TextEditingController();
+    _segundoNome = TextEditingController();
+    _contato = TextEditingController();
+    _bairro = TextEditingController();
+    _rua = TextEditingController();
+    _numero = TextEditingController();
+    _complemento = TextEditingController();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_dependenciesReady) return;
+    final dependencies = AppDependenciesScope.of(context);
+    _repo = dependencies.usuarios;
+    _sessao = dependencies.sessao;
+    _viaCep = dependencies.viaCep;
+    _dependenciesReady = true;
+    final u = _sessao.atual;
+    _primeiroNome.text = u?.primeiroNome ?? '';
+    _segundoNome.text = u?.segundoNome ?? '';
+    _contato.text = u?.contato ?? '';
+    _bairro.text = u?.bairro ?? '';
+    _rua.text = u?.rua ?? '';
+    _numero.text = u?.numero ?? '';
+    _complemento.text = u?.complemento ?? '';
     if ((u?.cep ?? '').isNotEmpty) _cep.text = u!.cep!;
     _carregarPerfil();
   }
@@ -66,7 +87,12 @@ class _DadosCadastraisPageState extends State<DadosCadastraisPage> {
         _numero.text = perfil.numero ?? _numero.text;
         _complemento.text = perfil.complemento ?? _complemento.text;
       });
-    } catch (_) {}
+    } catch (error) {
+      debugPrint('registration_profile_read_failed type=${error.runtimeType}');
+      if (mounted) {
+        _mostrarMensagem('Nao foi possivel carregar os dados mais recentes.');
+      }
+    }
   }
 
   @override
@@ -83,7 +109,6 @@ class _DadosCadastraisPageState extends State<DadosCadastraisPage> {
     ]) {
       c.dispose();
     }
-    _viaCep.dispose();
     super.dispose();
   }
 
@@ -106,7 +131,8 @@ class _DadosCadastraisPageState extends State<DadosCadastraisPage> {
         if (endereco.bairro.isNotEmpty) _bairro.text = endereco.bairro;
         if (endereco.logradouro.isNotEmpty) _rua.text = endereco.logradouro;
       });
-    } catch (_) {
+    } catch (error) {
+      debugPrint('postal_code_lookup_failed type=${error.runtimeType}');
       if (mounted) _mostrarMensagem('Não foi possível consultar o CEP.');
     } finally {
       if (mounted) setState(() => _buscandoCep = false);
@@ -119,11 +145,11 @@ class _DadosCadastraisPageState extends State<DadosCadastraisPage> {
 
   Future<void> _salvar() async {
     if (!_formKey.currentState!.validate()) return;
-    final atual = Sessao.instance.atual;
+    final atual = _sessao.atual;
     if (atual == null) return;
     setState(() => _salvando = true);
     try {
-      await _repo.atualizar(
+      final persistido = await _repo.atualizar(
         id: atual.id,
         primeiroNome: _primeiroNome.text,
         segundoNome: _segundoNome.text,
@@ -135,6 +161,9 @@ class _DadosCadastraisPageState extends State<DadosCadastraisPage> {
         numero: _numero.text,
         complemento: _complemento.text,
       );
+      if (!persistido) {
+        throw StateError('profile_update_not_confirmed');
+      }
       // Atualiza a sessão sem sobrescrever id/email/role (não usa buscarPorId,
       // que na sessão Google retornaria o usuário demo).
       final atualizado = Usuario(
@@ -152,13 +181,14 @@ class _DadosCadastraisPageState extends State<DadosCadastraisPage> {
         numero: _numero.text.trim(),
         complemento: _complemento.text.trim(),
       );
-      await Sessao.instance.salvar(atualizado);
+      await _sessao.salvar(atualizado);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Dados atualizados!')),
       );
       Navigator.pop(context);
-    } catch (_) {
+    } catch (error) {
+      debugPrint('registration_profile_write_failed type=${error.runtimeType}');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Erro ao salvar.')),

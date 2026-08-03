@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:collection/collection.dart';
+import 'package:crypto/crypto.dart';
 import 'package:postgres/postgres.dart';
 
 import 'package:joga_10/db/app_database.dart';
@@ -800,14 +803,15 @@ class PartidaRepository implements PartidaRepositoryContract {
         ? null
         : await _firestore.collection('quadras').doc(quadraId).get();
     final organizadorUid = FirestoreCompatIds.usuarioUid;
+    if (organizadorUid == null) {
+      throw StateError('Entre na sua conta para criar uma partida.');
+    }
     final organizadorNome = Sessao.instance.atual?.nomeCompleto.trim();
     final participantesUids = membros
         .map((membro) => _uidDoUsuario(membro.idUser))
         .whereType<String>()
         .toSet()
-      ..addAll([
-        if (organizadorUid != null) organizadorUid,
-      ]);
+      ..add(organizadorUid);
     final conviteContatoKeys = visibilidade == VisibilidadePartida.privada
         ? membros
             .map((membro) => chaveContatoConvite(membro.telefone))
@@ -816,54 +820,80 @@ class PartidaRepository implements PartidaRepositoryContract {
             .toList()
         : const <String>[];
     DocumentReference<Map<String, dynamic>>? primeiraReferencia;
-    for (final dataHora in datas) {
-      final referencia = _firestore.collection('partidas').doc();
+    for (var dataIndex = 0; dataIndex < datas.length; dataIndex++) {
+      final dataHora = datas[dataIndex];
+      final operacaoId = _partidaOperationId(
+        organizadorUid: organizadorUid,
+        dataHora: dataHora,
+        estabelecimentoId: estabelecimentoId,
+        quadraId: quadraId,
+        modalidade: modalidade,
+        formato: formato,
+      );
+      final referencia = _firestore.collection('partidas').doc(operacaoId);
       primeiraReferencia ??= referencia;
-      final batch = _firestore.batch();
-      batch.set(referencia, {
-        'organizadorId': organizadorUid,
-        if (organizadorNome != null && organizadorNome.isNotEmpty)
-          'organizadorNome': organizadorNome,
-        'estabelecimentoId': estabelecimentoId,
-        'estabelecimentoNome': estabelecimento?.data()?['nome'],
-        'quadraId': quadraId,
-        'quadraNome': quadra?.data()?['nome'],
-        'duracao': duracao,
-        'dataHora': Timestamp.fromDate(dataHora),
-        'status': status,
-        'preco': preco,
-        'visibilidade': visibilidade,
-        'participantesUids': participantesUids.toList(),
-        if (conviteContatoKeys.isNotEmpty)
-          'conviteContatoKeys': conviteContatoKeys,
-        'modalidade': modalidade,
-        'formato': formato,
-        'grupoRecorrencia': grupoRecorrencia,
-        'recorrencia': recorrencia,
-        'recorrenciaAte':
-            recorrenciaAte == null ? null : Timestamp.fromDate(recorrenciaAte),
-        'ambiente': 'DEMO',
-        'criadoEm': FieldValue.serverTimestamp(),
-        'atualizadoEm': FieldValue.serverTimestamp(),
-      });
-      for (final membro in membros) {
-        final membroRef = referencia.collection('membros').doc();
-        final membroUid = _uidDoUsuario(membro.idUser);
-        batch.set(membroRef, {
-          'usuarioId': membroUid,
-          // Denormalizado para as regras de segurança (sem get() no batch).
+      await _firestore.runTransaction((transaction) async {
+        final existente = await transaction.get(referencia);
+        if (existente.exists) return;
+        transaction.set(referencia, {
           'organizadorId': organizadorUid,
-          'nome': membro.nome,
-          'telefone': membro.telefone,
-          'equipe': membro.equipe,
-          'capitao': membro.capitao,
-          'posX': membro.posX,
-          'posY': membro.posY,
-          'gols': membro.gols,
+          if (organizadorNome != null && organizadorNome.isNotEmpty)
+            'organizadorNome': organizadorNome,
+          'estabelecimentoId': estabelecimentoId,
+          'estabelecimentoNome': estabelecimento?.data()?['nome'],
+          'quadraId': quadraId,
+          'quadraNome': quadra?.data()?['nome'],
+          'duracao': duracao,
+          'dataHora': Timestamp.fromDate(dataHora),
+          'status': status,
+          'preco': preco,
+          'visibilidade': visibilidade,
+          'participantesUids': participantesUids.toList(),
+          if (conviteContatoKeys.isNotEmpty)
+            'conviteContatoKeys': conviteContatoKeys,
+          'modalidade': modalidade,
+          'formato': formato,
+          'capacidade': _capacidadePartida(modalidade, formato),
+          'membrosCount': membros.length,
+          'grupoRecorrencia': grupoRecorrencia,
+          'recorrencia': recorrencia,
+          'recorrenciaAte': recorrenciaAte == null
+              ? null
+              : Timestamp.fromDate(recorrenciaAte),
           'ambiente': 'DEMO',
+          'criadoEm': FieldValue.serverTimestamp(),
+          'atualizadoEm': FieldValue.serverTimestamp(),
         });
+        for (var membroIndex = 0; membroIndex < membros.length; membroIndex++) {
+          final membro = membros[membroIndex];
+          final membroUid = _uidDoUsuario(membro.idUser);
+          final membroDocumentoId = membroUid ??
+              _guestOperationId(
+                operationId: '$operacaoId-$dataIndex-$membroIndex',
+                equipe: membro.equipe,
+                nome: membro.nome,
+              );
+          final membroRef =
+              referencia.collection('membros').doc(membroDocumentoId);
+          transaction.set(membroRef, {
+            if (membroUid != null) 'usuarioId': membroUid,
+            // Denormalizado para as regras de segurança (sem get() no batch).
+            'organizadorId': organizadorUid,
+            'nome': membro.nome,
+            'equipe': membro.equipe,
+            'capitao': membro.capitao,
+            'posX': membro.posX,
+            'posY': membro.posY,
+            'gols': membro.gols,
+            'ambiente': 'DEMO',
+            'criadoEm': FieldValue.serverTimestamp(),
+          });
+        }
+      });
+      final persistida = await referencia.get();
+      if (!persistida.exists) {
+        throw StateError('Não foi possível confirmar a criação da partida.');
       }
-      await batch.commit();
     }
     return FirestoreCompatIds.registrar('partidas', primeiraReferencia!.id);
   }
@@ -872,14 +902,15 @@ class PartidaRepository implements PartidaRepositoryContract {
     final documentos = await _firestore
         .collection('partidas')
         .where('visibilidade', isEqualTo: VisibilidadePartida.publica)
+        .where('status', whereIn: [
+          PartidaStatus.agendada,
+          PartidaStatus.emAndamento,
+        ])
+        .orderBy('dataHora')
         .get();
     final partidas = await Future.wait(
       documentos.docs.map(_partidaFirestore),
     );
-    partidas.removeWhere((partida) =>
-        partida.status != PartidaStatus.agendada &&
-        partida.status != PartidaStatus.emAndamento);
-    partidas.sort((a, b) => a.dataHora.compareTo(b.dataHora));
     return partidas;
   }
 
@@ -889,8 +920,14 @@ class PartidaRepository implements PartidaRepositoryContract {
     final conviteContatoKey = await _conviteContatoKeyAtual();
     final colecao = _firestore.collection('partidas');
     final consultas = <Future<QuerySnapshot<Map<String, dynamic>>>>[
-      colecao.where('organizadorId', isEqualTo: uid).get(),
-      colecao.where('participantesUids', arrayContains: uid).get(),
+      colecao
+          .where('organizadorId', isEqualTo: uid)
+          .orderBy('dataHora', descending: true)
+          .get(),
+      colecao
+          .where('participantesUids', arrayContains: uid)
+          .orderBy('dataHora', descending: true)
+          .get(),
       if (conviteContatoKey != null)
         colecao
             .where('conviteContatoKeys', arrayContains: conviteContatoKey)
@@ -933,32 +970,6 @@ class PartidaRepository implements PartidaRepositoryContract {
       final documento =
           await _firestore.collection('partidas').doc(conhecido).get();
       if (documento.exists) return documento;
-    }
-    final uid = FirestoreCompatIds.usuarioUid;
-    final conviteContatoKey = await _conviteContatoKeyAtual();
-    final colecao = _firestore.collection('partidas');
-    final resultados = await Future.wait([
-      colecao
-          .where('visibilidade', isEqualTo: VisibilidadePartida.publica)
-          .get(),
-      if (uid != null) colecao.where('organizadorId', isEqualTo: uid).get(),
-      if (uid != null)
-        colecao.where('participantesUids', arrayContains: uid).get(),
-      if (conviteContatoKey != null)
-        colecao
-            .where('conviteContatoKeys', arrayContains: conviteContatoKey)
-            .get(),
-    ]);
-    final documentos = <String, QueryDocumentSnapshot<Map<String, dynamic>>>{};
-    for (final resultado in resultados) {
-      for (final documento in resultado.docs) {
-        documentos[documento.id] = documento;
-      }
-    }
-    for (final documento in documentos.values) {
-      if (FirestoreCompatIds.registrar('partidas', documento.id) == id) {
-        return documento;
-      }
     }
     return null;
   }
@@ -1135,32 +1146,62 @@ class PartidaRepository implements PartidaRepositoryContract {
     final conviteContatoKey = visibilidade == VisibilidadePartida.privada
         ? chaveContatoConvite(telefone)
         : null;
-    final membroRef = partida.reference.collection('membros').doc();
-    final batch = _firestore.batch();
-    batch.set(membroRef, {
-      'usuarioId': membroUid,
-      'organizadorId': organizadorId,
-      'nome': nome,
-      'telefone': telefone,
-      'equipe': equipe,
-      'capitao': false,
-      'gols': 0,
-      'ambiente': 'DEMO',
-      'criadoEm': FieldValue.serverTimestamp(),
-    });
-    if (membroUid != null) {
-      batch.update(partida.reference, {
-        'participantesUids': FieldValue.arrayUnion([membroUid]),
-        'atualizadoEm': FieldValue.serverTimestamp(),
-      });
-    } else if (conviteContatoKey != null &&
-        organizadorId == FirestoreCompatIds.usuarioUid) {
-      batch.update(partida.reference, {
-        'conviteContatoKeys': FieldValue.arrayUnion([conviteContatoKey]),
-        'atualizadoEm': FieldValue.serverTimestamp(),
-      });
+    if (organizadorId == null) {
+      throw StateError('Partida sem organizador válido.');
     }
-    await batch.commit();
+    final membroDocumentoId = membroUid ??
+        _guestOperationId(
+          operationId: '${partida.id}|$equipe|${nome.trim()}',
+          equipe: equipe,
+          nome: nome,
+        );
+    final membroRef =
+        partida.reference.collection('membros').doc(membroDocumentoId);
+    await _firestore.runTransaction((transaction) async {
+      final partidaAtual = await transaction.get(partida.reference);
+      final membroAtual = await transaction.get(membroRef);
+      if (!partidaAtual.exists) {
+        throw StateError('Partida não encontrada.');
+      }
+      if (membroAtual.exists) return;
+      final dadosPartida = partidaAtual.data() ?? const <String, dynamic>{};
+      final membrosCount = (dadosPartida['membrosCount'] as num?)?.toInt() ?? 0;
+      final capacidade = (dadosPartida['capacidade'] as num?)?.toInt() ??
+          _capacidadePartida(
+            (dadosPartida['modalidade'] as String?) ??
+                ModalidadePartida.futebol,
+            (dadosPartida['formato'] as String?) ?? '5x5',
+          );
+      if (membrosCount >= capacidade) {
+        throw StateError('A partida já atingiu a capacidade máxima.');
+      }
+      transaction.set(membroRef, {
+        if (membroUid != null) 'usuarioId': membroUid,
+        'organizadorId': organizadorId,
+        'nome': nome.trim(),
+        'equipe': equipe,
+        'capitao': false,
+        'gols': 0,
+        'ambiente': 'DEMO',
+        'criadoEm': FieldValue.serverTimestamp(),
+      });
+      final atualizacao = <String, Object?>{
+        'membrosCount': membrosCount + 1,
+        'atualizadoEm': FieldValue.serverTimestamp(),
+      };
+      if (membroUid != null) {
+        atualizacao['participantesUids'] = FieldValue.arrayUnion([membroUid]);
+      } else if (conviteContatoKey != null &&
+          organizadorId == FirestoreCompatIds.usuarioUid) {
+        atualizacao['conviteContatoKeys'] =
+            FieldValue.arrayUnion([conviteContatoKey]);
+      }
+      transaction.update(partida.reference, atualizacao);
+    });
+    final membroPersistido = await membroRef.get();
+    if (!membroPersistido.exists) {
+      throw StateError('Não foi possível confirmar a participação.');
+    }
   }
 
   Future<void> _removerMembroFirestore({
@@ -1178,19 +1219,29 @@ class PartidaRepository implements PartidaRepositoryContract {
       throw StateError('Você só pode sair da sua própria participação.');
     }
 
-    final batch = _firestore.batch();
-    batch.delete(membroDoc.reference);
-    final atualizacao = <String, Object?>{
-      'participantesUids': FieldValue.arrayRemove([membroUid]),
-      'atualizadoEm': FieldValue.serverTimestamp(),
-    };
-    if (membro.capitao) {
-      atualizacao[membro.equipe == Equipe.time1
-          ? 'capitaoTime1Uid'
-          : 'capitaoTime2Uid'] = FieldValue.delete();
+    await _firestore.runTransaction((transaction) async {
+      final partidaAtual = await transaction.get(partida.reference);
+      final membroAtual = await transaction.get(membroDoc.reference);
+      if (!membroAtual.exists) return;
+      final membrosCount =
+          (partidaAtual.data()?['membrosCount'] as num?)?.toInt() ?? 1;
+      final atualizacao = <String, Object?>{
+        'participantesUids': FieldValue.arrayRemove([membroUid]),
+        'membrosCount': membrosCount > 0 ? membrosCount - 1 : 0,
+        'atualizadoEm': FieldValue.serverTimestamp(),
+      };
+      if (membro.capitao) {
+        atualizacao[membro.equipe == Equipe.time1
+            ? 'capitaoTime1Uid'
+            : 'capitaoTime2Uid'] = FieldValue.delete();
+      }
+      transaction.delete(membroDoc.reference);
+      transaction.update(partida.reference, atualizacao);
+    });
+    final removido = await membroDoc.reference.get();
+    if (removido.exists) {
+      throw StateError('Não foi possível confirmar a saída da partida.');
     }
-    batch.update(partida.reference, atualizacao);
-    await batch.commit();
   }
 
   Future<void> _definirCapitaoFirestore({
@@ -1286,13 +1337,44 @@ class PartidaRepository implements PartidaRepositoryContract {
       final documento = await colecao.doc(conhecido).get();
       if (documento.exists) return documento;
     }
-    final documentos = await colecao.get();
-    for (final documento in documentos.docs) {
-      if (FirestoreCompatIds.registrar(registro, documento.id) == membroId) {
-        return documento;
-      }
-    }
     return null;
+  }
+
+  int _capacidadePartida(String modalidade, String formato) {
+    if (modalidade == ModalidadePartida.volei) {
+      return formato == '2x2' ? 4 : 12;
+    }
+    if (formato == '11x11') return 22;
+    if (formato == '7x7') return 14;
+    return 10;
+  }
+
+  String _partidaOperationId({
+    required String organizadorUid,
+    required DateTime dataHora,
+    required String? estabelecimentoId,
+    required String? quadraId,
+    required String modalidade,
+    required String formato,
+  }) {
+    final entrada = [
+      organizadorUid,
+      dataHora.toUtc().toIso8601String(),
+      estabelecimentoId ?? '',
+      quadraId ?? '',
+      modalidade,
+      formato,
+    ].join('|');
+    return 'match_${sha256.convert(utf8.encode(entrada)).toString().substring(0, 32)}';
+  }
+
+  String _guestOperationId({
+    required String operationId,
+    required String equipe,
+    required String nome,
+  }) {
+    final entrada = '$operationId|$equipe|${nome.trim().toLowerCase()}';
+    return 'guest_${sha256.convert(utf8.encode(entrada)).toString().substring(0, 32)}';
   }
 
   String _registroMembros(String partidaDocumentoId) =>

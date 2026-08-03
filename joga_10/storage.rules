@@ -1,31 +1,62 @@
 rules_version = '2';
 
+// Joga10 Storage rules v2026.08.03-1
 service firebase.storage {
   match /b/{bucket}/o {
     function signedIn() {
       return request.auth != null;
     }
-    function imagemValida() {
-      return request.resource.size < 8 * 1024 * 1024
-        && request.resource.contentType.matches('image/.*');
+
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
     }
 
-    // Fotos de perfil: legíveis por autenticados; escrita só pelo dono.
-    match /perfis/{uid}/{arquivo=**} {
+    function validImage() {
+      return request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 8 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp)');
+    }
+
+    function createByOwner(uid) {
+      return isOwner(uid) && resource == null && validImage();
+    }
+
+    function updateByOwner(uid) {
+      return isOwner(uid) && resource != null && validImage();
+    }
+
+    function deleteByOwner(uid) {
+      return isOwner(uid) && resource != null;
+    }
+
+    match /perfis/{uid}/{fileName} {
       allow read: if signedIn();
-      allow write: if signedIn() && request.auth.uid == uid && imagemValida();
+      allow create: if createByOwner(uid);
+      allow update: if updateByOwner(uid);
+      allow delete: if deleteByOwner(uid);
     }
 
-    // Imagens de posts: legíveis por autenticados; escrita só pelo autor.
-    match /postagens/{uid}/{arquivo=**} {
+    match /postagens/{uid}/{fileName} {
       allow read: if signedIn();
-      allow write: if signedIn() && request.auth.uid == uid && imagemValida();
+      allow create: if createByOwner(uid);
+      allow update: if updateByOwner(uid);
+      allow delete: if deleteByOwner(uid);
     }
 
-    // Documentos (CNH/RG) são sensíveis: leitura e escrita apenas do dono.
-    match /documentos/{uid}/{arquivo=**} {
-      allow read: if signedIn() && request.auth.uid == uid;
-      allow write: if signedIn() && request.auth.uid == uid && imagemValida();
+    // Identity documents are private and must never be public/listable.
+    match /documentos/{uid}/{fileName} {
+      allow read: if isOwner(uid);
+      allow create: if createByOwner(uid);
+      allow update: if updateByOwner(uid);
+      allow delete: if deleteByOwner(uid);
+    }
+
+    match /comprovantes/{uid}/{fileName} {
+      allow read: if isOwner(uid);
+      allow create: if createByOwner(uid);
+      allow update: if updateByOwner(uid);
+      allow delete: if deleteByOwner(uid);
     }
 
     match /{allPaths=**} {

@@ -1,13 +1,55 @@
 rules_version = '2';
 
+// Joga10 Firebase rules v2026.08.03-2
+// Tested only against the isolated project demo-joga10.
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() {
       return request.auth != null;
     }
 
+    function isSelf(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
     function changedOnly(fields) {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(fields);
+    }
+
+    function unchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function privateProfileKeys() {
+      return [
+        'firebaseUid', 'primeiroNome', 'segundoNome', 'nomeCompleto',
+        'email', 'fotoUrlGoogle', 'fotoUrl', 'role', 'provedor',
+        'ambiente', 'ativo', 'conviteContatoKey', 'cep', 'cidade',
+        'bairro', 'rua', 'numero', 'complemento', 'contato',
+        // Legacy biometric fields may be read by their owner but never written
+        // by an untrusted mobile client.
+        'fotoVerificada', 'faceMatchScore', 'verificadoEm',
+        'criadoEm', 'atualizadoEm'
+      ];
+    }
+
+    function biometricFields() {
+      return ['fotoVerificada', 'faceMatchScore', 'verificadoEm'];
+    }
+
+    function validPrivateProfileCreate(uid) {
+      return request.resource.data.keys().hasOnly(privateProfileKeys())
+        && request.resource.data.firebaseUid == uid
+        && !request.resource.data.keys().hasAny(biometricFields())
+        && (!request.resource.data.keys().hasAny(['role'])
+          || request.resource.data.role == 'USER');
+    }
+
+    function validPrivateProfileUpdate(uid) {
+      return request.resource.data.keys().hasOnly(privateProfileKeys())
+        && request.resource.data.firebaseUid == uid
+        && unchanged(['firebaseUid', 'role', 'criadoEm'])
+        && unchanged(biometricFields());
     }
 
     function validPublicProfile() {
@@ -15,20 +57,6 @@ service cloud.firestore {
         'primeiroNome', 'segundoNome', 'nomeCompleto', 'fotoUrl',
         'cidade', 'ativo', 'criadoEm', 'atualizadoEm'
       ]);
-    }
-
-    function validPrivateProfile() {
-      return request.resource.data.keys().hasOnly([
-        'firebaseUid', 'primeiroNome', 'segundoNome', 'nomeCompleto',
-        'email', 'fotoUrlGoogle', 'fotoUrl', 'role', 'provedor',
-        'ambiente', 'ativo', 'conviteContatoKey', 'cep', 'cidade',
-        'bairro', 'rua', 'numero', 'complemento', 'contato',
-        'fotoVerificada', 'faceMatchScore', 'verificadoEm',
-        'criadoEm', 'atualizadoEm'
-      ])
-      && request.resource.data.firebaseUid == request.auth.uid
-      && (!('role' in request.resource.data)
-        || request.resource.data.role == 'USER');
     }
 
     function validCard() {
@@ -39,69 +67,239 @@ service cloud.firestore {
       && request.resource.data.ultimos4.size() == 4;
     }
 
+    function userContactKey() {
+      return get(/databases/$(database)/documents/usuarios/$(request.auth.uid))
+        .data.conviteContatoKey;
+    }
+
     function invitedByContact(data) {
       return signedIn()
-        && 'conviteContatoKeys' in data
+        && data.keys().hasAny(['conviteContatoKeys'])
         && exists(/databases/$(database)/documents/usuarios/$(request.auth.uid))
-        && 'conviteContatoKey' in
-          get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data
-        && data.conviteContatoKeys.hasAny([
-          get(/databases/$(database)/documents/usuarios/$(request.auth.uid))
-            .data.conviteContatoKey
-        ]);
+        && get(/databases/$(database)/documents/usuarios/$(request.auth.uid))
+          .data.keys().hasAny(['conviteContatoKey'])
+        && data.conviteContatoKeys.hasAny([userContactKey()]);
     }
 
     function canAccessMatch(data) {
       return signedIn() && (
-        !('visibilidade' in data)
-        || data.visibilidade == 'PUBLICA'
+        data.visibilidade == 'PUBLICA'
         || data.organizadorId == request.auth.uid
-        || (
-          'participantesUids' in data
-          && data.participantesUids.hasAny([request.auth.uid])
-        )
+        || (data.keys().hasAny(['participantesUids'])
+          && data.participantesUids.hasAny([request.auth.uid]))
         || invitedByContact(data)
       );
     }
 
+    function validMatch(data) {
+      return data.keys().hasOnly([
+          'organizadorId', 'organizadorNome', 'estabelecimentoId',
+          'estabelecimentoNome', 'quadraId', 'quadraNome', 'duracao',
+          'dataHora', 'status', 'preco', 'visibilidade',
+          'participantesUids', 'conviteContatoKeys', 'modalidade', 'formato',
+          'capacidade', 'membrosCount', 'membrosTime1Count',
+          'membrosTime2Count', 'schemaVersion', 'formacaoTime1', 'formacaoTime2',
+          'capitaoTime1Uid', 'capitaoTime2Uid', 'placarTime1', 'placarTime2',
+          'grupoRecorrencia', 'recorrencia', 'recorrenciaAte', 'ambiente',
+          'criadoEm', 'atualizadoEm'
+        ])
+        && data.organizadorId is string
+        && data.visibilidade in ['PUBLICA', 'PRIVADA']
+        && data.status in ['AGENDADA', 'EM_ANDAMENTO', 'FINALIZADA', 'CANCELADA']
+        && data.modalidade in ['FUTEBOL', 'VOLEI']
+        && data.participantesUids is list
+        && (!data.keys().hasAny(['schemaVersion'])
+          || data.schemaVersion in [1, 2])
+        && (
+          // V1 remains readable/updatable while the admin migration is staged.
+          ((!data.keys().hasAny(['schemaVersion']) || data.schemaVersion == 1)
+            && !data.keys().hasAny([
+              'capacidade', 'membrosCount',
+              'membrosTime1Count', 'membrosTime2Count'
+            ]))
+          || (data.keys().hasAll(['capacidade', 'membrosCount'])
+            && data.capacidade is int
+            && data.capacidade > 0
+            && data.capacidade <= 44
+            && data.membrosCount is int
+            && data.membrosCount >= 0
+            && data.membrosCount <= data.capacidade
+            && (!data.keys().hasAny(['schemaVersion'])
+              || data.schemaVersion == 1
+              || (data.schemaVersion == 2
+                && data.keys().hasAll([
+                  'membrosTime1Count', 'membrosTime2Count'
+                ])
+            && data.membrosTime1Count is int
+            && data.membrosTime2Count is int
+            && data.membrosTime1Count >= 0
+            && data.membrosTime2Count >= 0
+            && data.membrosTime1Count + data.membrosTime2Count
+                  == data.membrosCount)))
+        );
+    }
+
+    function matchPath(partidaId) {
+      return /databases/$(database)/documents/partidas/$(partidaId);
+    }
+
+    function matchBefore(partidaId) {
+      return get(matchPath(partidaId)).data;
+    }
+
+    function matchAfter(partidaId) {
+      return getAfter(matchPath(partidaId)).data;
+    }
+
+    function organizerUpdatesMatch() {
+      return resource.data.organizadorId == request.auth.uid
+        && request.resource.data.organizadorId == request.auth.uid
+        && unchanged(['organizadorId', 'criadoEm', 'schemaVersion'])
+        && validMatch(request.resource.data);
+    }
+
+    function userJoinsMatch() {
+      return changedOnly(['participantesUids', 'membrosCount', 'atualizadoEm'])
+        && canAccessMatch(resource.data)
+        && !resource.data.participantesUids.hasAny([request.auth.uid])
+        && request.resource.data.participantesUids.hasAll(
+          resource.data.participantesUids
+        )
+        && request.resource.data.participantesUids.hasAny([request.auth.uid])
+        && request.resource.data.participantesUids.size()
+          == resource.data.participantesUids.size() + 1
+        && request.resource.data.membrosCount == resource.data.membrosCount + 1
+        && request.resource.data.membrosCount <= resource.data.capacidade;
+    }
+
+    function userLeavesMatch() {
+      return changedOnly([
+          'participantesUids', 'membrosCount', 'capitaoTime1Uid',
+          'capitaoTime2Uid', 'atualizadoEm'
+        ])
+        && resource.data.participantesUids.hasAny([request.auth.uid])
+        && !request.resource.data.participantesUids.hasAny([request.auth.uid])
+        && resource.data.participantesUids.hasAll(
+          request.resource.data.participantesUids
+        )
+        && request.resource.data.participantesUids.size() + 1
+          == resource.data.participantesUids.size()
+        && request.resource.data.membrosCount + 1 == resource.data.membrosCount
+        && (!resource.data.keys().hasAny(['capitaoTime1Uid'])
+          || resource.data.capitaoTime1Uid != request.auth.uid
+          || !request.resource.data.keys().hasAny(['capitaoTime1Uid']))
+        && (!resource.data.keys().hasAny(['capitaoTime2Uid'])
+          || resource.data.capitaoTime2Uid != request.auth.uid
+          || !request.resource.data.keys().hasAny(['capitaoTime2Uid']));
+    }
+
     function isCaptain(data, team) {
       return signedIn() && (
-        (
-          team == 'TIME_1'
-          && 'capitaoTime1Uid' in data
-          && data.capitaoTime1Uid == request.auth.uid
-        )
-        || (
-          team == 'TIME_2'
-          && 'capitaoTime2Uid' in data
-          && data.capitaoTime2Uid == request.auth.uid
-        )
+        (team == 'TIME_1'
+          && data.keys().hasAny(['capitaoTime1Uid'])
+          && data.capitaoTime1Uid == request.auth.uid)
+        || (team == 'TIME_2'
+          && data.keys().hasAny(['capitaoTime2Uid'])
+          && data.capitaoTime2Uid == request.auth.uid)
       );
     }
 
+    function validMember(data) {
+      return data.keys().hasOnly([
+          'usuarioId', 'organizadorId', 'nome', 'equipe', 'capitao',
+          'posX', 'posY', 'gols', 'ambiente', 'criadoEm'
+        ])
+        && data.organizadorId is string
+        && data.nome is string
+        && data.equipe in ['TIME_1', 'TIME_2']
+        && data.capitao is bool
+        && data.gols is int;
+    }
+
+    function parentMatchesMember(partidaId, data) {
+      return data.organizadorId == matchAfter(partidaId).organizadorId;
+    }
+
+    function createsMemberInExistingMatch(partidaId) {
+      return exists(matchPath(partidaId))
+        && matchAfter(partidaId).membrosCount == matchBefore(partidaId).membrosCount + 1;
+    }
+
+    function createsMemberWithNewMatch(partidaId) {
+      return !exists(matchPath(partidaId))
+        && matchAfter(partidaId).organizadorId == request.auth.uid
+        && matchAfter(partidaId).membrosCount > 0;
+    }
+
+    function memberParticipantIsReflected(partidaId, data) {
+      return !data.keys().hasAny(['usuarioId'])
+        || data.usuarioId == null
+        || matchAfter(partidaId).participantesUids.hasAny([data.usuarioId]);
+    }
+
+    function validPairId(documentId, data) {
+      return data.solicitanteId < data.destinatarioId
+        ? documentId == data.solicitanteId + '_' + data.destinatarioId
+        : documentId == data.destinatarioId + '_' + data.solicitanteId;
+    }
+
+    function validFriendship(data, documentId) {
+      return data.keys().hasOnly([
+          'solicitanteId', 'destinatarioId', 'usuarios', 'status',
+          'criadoEm', 'atualizadoEm'
+        ])
+        && data.solicitanteId is string
+        && data.destinatarioId is string
+        && data.solicitanteId != data.destinatarioId
+        && data.usuarios is list
+        && data.usuarios.size() == 2
+        && data.usuarios.hasAll([data.solicitanteId, data.destinatarioId])
+        && validPairId(documentId, data);
+    }
+
+    function canReadPost(data) {
+      return signedIn() && (
+        data.visibilidade == 'PUBLICO'
+        || data.autorId == request.auth.uid
+        || (data.visibilidade == 'AMIGOS'
+          && data.visivelPara.hasAny([request.auth.uid]))
+      );
+    }
+
+    function validPost(data) {
+      return data.keys().hasOnly([
+          'autorId', 'autorNome', 'texto', 'fotoUrl', 'partidaIdCompat',
+          'tipo', 'visibilidade', 'visivelPara', 'atividadeModalidade',
+          'atividadeLocal', 'atividadeDataHora', 'atividadeDuracao',
+          'atividadePlacarEquipeA', 'atividadePlacarEquipeB',
+          'atividadeParticipantes', 'curtidoPor', 'comentariosCount',
+          'ambiente', 'criadoEm'
+        ])
+        && data.autorId == request.auth.uid
+        && data.visibilidade in ['PUBLICO', 'AMIGOS']
+        && data.visivelPara is list
+        && data.visivelPara.hasAny([request.auth.uid])
+        && data.curtidoPor is list
+        && data.curtidoPor.size() == 0
+        && data.comentariosCount == 0;
+    }
+
     match /usuarios/{userId} {
-      // Perfil privado: e-mail, telefone e endereço ficam visíveis só ao dono.
-      allow read: if signedIn() && request.auth.uid == userId;
-      allow create, update: if signedIn()
-        && request.auth.uid == userId
-        && validPrivateProfile();
+      allow read: if isSelf(userId);
+      allow create: if isSelf(userId) && validPrivateProfileCreate(userId);
+      allow update: if isSelf(userId) && validPrivateProfileUpdate(userId);
       allow delete: if false;
     }
 
     match /usuariosPublicos/{userId} {
       allow read: if signedIn();
-      allow create, update: if signedIn()
-        && request.auth.uid == userId
-        && validPublicProfile();
+      allow create, update: if isSelf(userId) && validPublicProfile();
       allow delete: if false;
     }
 
     match /cartoes/{userId}/{document=**} {
-      allow read, delete: if signedIn()
-        && request.auth.uid == userId;
-      allow create, update: if signedIn()
-        && request.auth.uid == userId
-        && validCard();
+      allow read, delete: if isSelf(userId);
+      allow create, update: if isSelf(userId) && validCard();
     }
 
     match /configuracoes/{documentId} {
@@ -123,279 +321,209 @@ service cloud.firestore {
 
     match /partidas/{partidaId} {
       allow read: if canAccessMatch(resource.data);
-      // Só o próprio organizador cria a partida em seu nome.
       allow create: if signedIn()
         && request.resource.data.organizadorId == request.auth.uid
-        && request.resource.data.visibilidade in ['PUBLICA', 'PRIVADA'];
-      // Só o organizador altera a partida (status, placar, escalação).
+        && validMatch(request.resource.data);
       allow update: if signedIn() && (
-        resource.data.organizadorId == request.auth.uid
-        || (
-          (
-            resource.data.visibilidade == 'PUBLICA'
-            || invitedByContact(resource.data)
-          )
-          && changedOnly(['participantesUids', 'atualizadoEm'])
-          && request.resource.data.participantesUids.size()
-            == resource.data.participantesUids.size() + 1
-          && request.resource.data.participantesUids
-            .hasAll(resource.data.participantesUids)
-          && request.resource.data.participantesUids
-            .hasAll([request.auth.uid])
-        )
-        || (
-          changedOnly([
-            'participantesUids', 'capitaoTime1Uid',
-            'capitaoTime2Uid', 'atualizadoEm'
-          ])
-          && 'participantesUids' in resource.data
-          && resource.data.participantesUids.hasAny([request.auth.uid])
-          && !request.resource.data.participantesUids.hasAny([request.auth.uid])
-          && resource.data.participantesUids.size()
-            == request.resource.data.participantesUids.size() + 1
-          && resource.data.participantesUids
-            .hasAll(request.resource.data.participantesUids)
-        )
-        || (
-          isCaptain(resource.data, 'TIME_1')
-          && changedOnly(['formacaoTime1', 'atualizadoEm'])
-        )
-        || (
-          isCaptain(resource.data, 'TIME_2')
-          && changedOnly(['formacaoTime2', 'atualizadoEm'])
-        )
+        organizerUpdatesMatch() || userJoinsMatch() || userLeavesMatch()
       );
       allow delete: if false;
 
       match /membros/{membroId} {
-        allow read: if canAccessMatch(
-          get(/databases/$(database)/documents/partidas/$(partidaId)).data
-        );
-        // O organizador gerencia os membros; o próprio usuário pode entrar.
-        // organizadorId é denormalizado no membro para evitar get() (que não
-        // enxerga a partida criada no mesmo batch e ainda custa uma leitura).
-        allow create: if signedIn() && (
-          request.resource.data.organizadorId == request.auth.uid
-          || (
-            request.resource.data.usuarioId == request.auth.uid
-            && (
-              get(/databases/$(database)/documents/partidas/$(partidaId))
-                .data.visibilidade == 'PUBLICA'
-              || get(/databases/$(database)/documents/partidas/$(partidaId))
-                .data.participantesUids.hasAny([request.auth.uid])
-              || invitedByContact(
-                get(/databases/$(database)/documents/partidas/$(partidaId)).data
-              )
-            )
-          )
-        );
-        allow update: if signedIn() && (
-          resource.data.organizadorId == request.auth.uid
-          || (
-            changedOnly(['posX', 'posY'])
-            && isCaptain(
-              get(/databases/$(database)/documents/partidas/$(partidaId)).data,
-              resource.data.equipe
-            )
-          )
-        );
-        allow delete: if signedIn() && (
-          resource.data.organizadorId == request.auth.uid
-          || resource.data.usuarioId == request.auth.uid
-        );
+        allow read: if canAccessMatch(matchBefore(partidaId));
+        allow create: if signedIn()
+          && validMember(request.resource.data)
+          && parentMatchesMember(partidaId, request.resource.data)
+          && memberParticipantIsReflected(partidaId, request.resource.data)
+          && (createsMemberInExistingMatch(partidaId)
+            || createsMemberWithNewMatch(partidaId))
+          && (
+            matchAfter(partidaId).organizadorId == request.auth.uid
+            || (membroId == request.auth.uid
+              && request.resource.data.usuarioId == request.auth.uid)
+          );
+        allow update: if signedIn() && unchanged(['usuarioId', 'organizadorId', 'criadoEm'])
+          && validMember(request.resource.data)
+          && (
+            matchBefore(partidaId).organizadorId == request.auth.uid
+            || (changedOnly(['posX', 'posY'])
+              && isCaptain(matchBefore(partidaId), resource.data.equipe))
+          );
+        allow delete: if signedIn()
+          && matchAfter(partidaId).membrosCount + 1 == matchBefore(partidaId).membrosCount
+          && (
+            matchBefore(partidaId).organizadorId == request.auth.uid
+            || (membroId == request.auth.uid
+              && resource.data.usuarioId == request.auth.uid)
+          );
       }
     }
 
-    // ---- Campeonatos (dados de demonstração compartilhados) ----
+    // Legacy championship demo data. Ownership fields are immutable.
     match /clubes/{documentId} {
       allow read: if signedIn();
-      allow create: if signedIn()
+      allow create: if signedIn() && request.resource.data.donoId == request.auth.uid;
+      allow update: if signedIn() && resource.data.donoId == request.auth.uid
         && request.resource.data.donoId == request.auth.uid;
-      allow update: if signedIn()
-        && resource.data.donoId == request.auth.uid;
       allow delete: if false;
     }
-
     match /clubeJogadores/{documentId} {
       allow read: if signedIn();
-      allow create: if signedIn()
+      allow create: if signedIn() && request.resource.data.donoId == request.auth.uid;
+      allow update, delete: if signedIn() && resource.data.donoId == request.auth.uid
         && request.resource.data.donoId == request.auth.uid;
-      allow update, delete: if signedIn()
-        && resource.data.donoId == request.auth.uid;
     }
-
     match /ligas/{documentId} {
       allow read: if signedIn();
-      allow create: if signedIn()
+      allow create: if signedIn() && request.resource.data.donoId == request.auth.uid;
+      allow update: if signedIn() && resource.data.donoId == request.auth.uid
         && request.resource.data.donoId == request.auth.uid;
-      allow update: if signedIn()
-        && resource.data.donoId == request.auth.uid;
       allow delete: if false;
     }
-
     match /ligaClubes/{documentId} {
       allow read: if signedIn();
-      allow create: if signedIn()
-        && request.resource.data.donoId == request.auth.uid;
-      allow delete: if signedIn()
-        && resource.data.donoId == request.auth.uid;
+      allow create: if signedIn() && request.resource.data.donoId == request.auth.uid;
+      allow delete: if signedIn() && resource.data.donoId == request.auth.uid;
       allow update: if false;
     }
-
     match /confrontos/{documentId} {
       allow read: if signedIn();
-      allow create: if signedIn()
+      allow create: if signedIn() && request.resource.data.donoId == request.auth.uid;
+      allow update: if signedIn() && resource.data.donoId == request.auth.uid
         && request.resource.data.donoId == request.auth.uid;
-      allow update: if signedIn()
-        && resource.data.donoId == request.auth.uid;
       allow delete: if false;
     }
 
-    // ---- Goleiros ----
     match /goleiros/{userId} {
       allow read: if signedIn();
-      allow create, update: if signedIn() && request.auth.uid == userId;
+      allow create: if isSelf(userId)
+        && request.resource.data.keys().hasOnly([
+          'usuarioId', 'nome', 'cidade', 'precoJogo', 'nivel',
+          'disponivel', 'observacao', 'ambiente', 'atualizadoEm'
+        ])
+        && request.resource.data.usuarioId == userId;
+      allow update: if isSelf(userId)
+        && request.resource.data.keys().hasOnly([
+          'usuarioId', 'nome', 'cidade', 'precoJogo', 'nivel',
+          'disponivel', 'observacao', 'ambiente', 'atualizadoEm'
+        ])
+        && request.resource.data.usuarioId == userId
+        && unchanged(['usuarioId']);
       allow delete: if false;
     }
 
     match /contratacoesGoleiro/{documentId} {
-      allow read: if signedIn();
-      // O solicitante cria a contratação em seu nome.
-      allow create: if signedIn()
-        && request.resource.data.solicitanteId == request.auth.uid;
-      // O goleiro responde (aceita/recusa) às suas contratações.
-      allow update: if signedIn()
-        && resource.data.goleiroUid == request.auth.uid;
-      allow delete: if false;
-    }
-
-    // ---- Social: amizades ----
-    match /amizades/{documentId} {
-      // Só os dois envolvidos leem/alteram a amizade.
-      allow read: if signedIn()
-        && request.auth.uid in resource.data.usuarios;
-      allow create: if signedIn()
-        && request.resource.data.solicitanteId == request.auth.uid
-        && request.resource.data.destinatarioId != request.auth.uid
-        && request.resource.data.status == 'PENDENTE'
-        && request.resource.data.usuarios.size() == 2
-        && request.resource.data.usuarios.hasAll([
-          request.resource.data.solicitanteId,
-          request.resource.data.destinatarioId
-        ]);
-      allow update: if signedIn()
-        && request.auth.uid in resource.data.usuarios
-        && (
-          (
-            changedOnly(['status', 'criadoEm', 'atualizadoEm'])
-            && (
-              (request.auth.uid == resource.data.destinatarioId
-                && request.resource.data.status in ['ACEITO', 'RECUSADO'])
-              || (request.auth.uid == resource.data.solicitanteId
-                && request.resource.data.status == 'PENDENTE')
-            )
-          )
-          || (
-            changedOnly([
-              'solicitanteId', 'destinatarioId', 'status',
-              'usuarios', 'criadoEm', 'atualizadoEm'
-            ])
-            && request.resource.data.status == 'PENDENTE'
-            && request.resource.data.solicitanteId == request.auth.uid
-            && request.resource.data.destinatarioId in resource.data.usuarios
-            && request.resource.data.destinatarioId != request.auth.uid
-            && request.resource.data.usuarios.size() == 2
-            && request.resource.data.usuarios.hasAll([
-              request.resource.data.solicitanteId,
-              request.resource.data.destinatarioId
-            ])
-          )
-        );
-      allow delete: if false;
-    }
-
-    // ---- Social: feed ----
-    match /postagens/{postagemId} {
       allow read: if signedIn() && (
-        !('visibilidade' in resource.data)
-        || resource.data.visibilidade == 'PUBLICO'
-        || resource.data.autorId == request.auth.uid
-        || (
-          'visivelPara' in resource.data
-          && resource.data.visivelPara.hasAny([request.auth.uid])
-        )
+        resource.data.solicitanteId == request.auth.uid
+        || resource.data.goleiroUid == request.auth.uid
       );
       allow create: if signedIn()
-        && request.resource.data.autorId == request.auth.uid
-        && (
-          !('visibilidade' in request.resource.data)
-          || request.resource.data.visibilidade in ['PUBLICO', 'AMIGOS']
-        );
-      allow update: if signedIn() && (
-        (
-          changedOnly(['curtidoPor'])
-          && (
-            (
-              request.resource.data.curtidoPor.size()
-                == resource.data.curtidoPor.size() + 1
-              && request.resource.data.curtidoPor
-                .hasAll(resource.data.curtidoPor)
-              && request.resource.data.curtidoPor
-                .hasAll([request.auth.uid])
-            )
-            || (
-              request.resource.data.curtidoPor.size() + 1
-                == resource.data.curtidoPor.size()
-              && resource.data.curtidoPor
-                .hasAll(request.resource.data.curtidoPor)
-              && resource.data.curtidoPor.hasAny([request.auth.uid])
-              && !request.resource.data.curtidoPor.hasAny([request.auth.uid])
-            )
-          )
-        )
-        || (
-          changedOnly(['comentariosCount'])
-          && request.resource.data.comentariosCount
-            == resource.data.comentariosCount + 1
-        )
-      );
+        && request.resource.data.keys().hasOnly([
+          'goleiroId', 'goleiroUid', 'solicitanteId', 'solicitanteNome',
+          'partidaId', 'partidaQuadra', 'partidaData', 'valor', 'status',
+          'ambiente', 'criadoEm', 'atualizadoEm'
+        ])
+        && request.resource.data.solicitanteId == request.auth.uid
+        && request.resource.data.goleiroUid != request.auth.uid
+        && request.resource.data.goleiroId == request.resource.data.goleiroUid
+        && request.resource.data.status == 'PENDENTE';
+      allow update: if signedIn()
+        && resource.data.goleiroUid == request.auth.uid
+        && resource.data.status == 'PENDENTE'
+        && request.resource.data.status in ['ACEITA', 'RECUSADA']
+        && changedOnly(['status', 'atualizadoEm']);
       allow delete: if false;
+    }
+
+    match /amizades/{documentId} {
+      allow read: if signedIn() && (
+        resource.data.solicitanteId == request.auth.uid
+        || resource.data.destinatarioId == request.auth.uid
+      );
+      allow create: if signedIn()
+        && validFriendship(request.resource.data, documentId)
+        && request.resource.data.solicitanteId == request.auth.uid
+        && request.resource.data.status == 'PENDENTE';
+      allow update: if signedIn()
+        && validFriendship(request.resource.data, documentId)
+        && request.resource.data.usuarios == resource.data.usuarios
+        && (
+          (resource.data.status == 'PENDENTE'
+            && resource.data.destinatarioId == request.auth.uid
+            && request.resource.data.solicitanteId == resource.data.solicitanteId
+            && request.resource.data.destinatarioId == resource.data.destinatarioId
+            && request.resource.data.status in ['ACEITO', 'RECUSADO']
+            && changedOnly(['status', 'atualizadoEm']))
+          || (resource.data.status == 'RECUSADO'
+            && request.resource.data.solicitanteId == request.auth.uid
+            && request.resource.data.destinatarioId != request.auth.uid
+            && request.resource.data.status == 'PENDENTE'
+            && changedOnly([
+              'solicitanteId', 'destinatarioId', 'status',
+              'criadoEm', 'atualizadoEm'
+            ]))
+        );
+      allow delete: if false;
+    }
+
+    match /postagens/{postagemId} {
+      allow read: if canReadPost(resource.data);
+      allow create: if signedIn() && validPost(request.resource.data);
+      allow update: if signedIn() && canReadPost(resource.data) && (
+        (changedOnly(['curtidoPor']) && (
+          (request.resource.data.curtidoPor.size() == resource.data.curtidoPor.size() + 1
+            && request.resource.data.curtidoPor.hasAll(resource.data.curtidoPor)
+            && request.resource.data.curtidoPor.hasAny([request.auth.uid]))
+          || (request.resource.data.curtidoPor.size() + 1 == resource.data.curtidoPor.size()
+            && resource.data.curtidoPor.hasAll(request.resource.data.curtidoPor)
+            && resource.data.curtidoPor.hasAny([request.auth.uid])
+            && !request.resource.data.curtidoPor.hasAny([request.auth.uid]))
+        ))
+        || (changedOnly(['comentariosCount'])
+          && request.resource.data.comentariosCount == resource.data.comentariosCount + 1)
+      );
+      allow delete: if signedIn() && resource.data.autorId == request.auth.uid;
 
       match /comentarios/{comentarioId} {
-        allow read: if signedIn() && (
-          !('visibilidade' in
-            get(/databases/$(database)/documents/postagens/$(postagemId)).data)
-          || get(/databases/$(database)/documents/postagens/$(postagemId))
-              .data.visibilidade == 'PUBLICO'
-          || get(/databases/$(database)/documents/postagens/$(postagemId))
-              .data.autorId == request.auth.uid
-          || (
-            'visivelPara' in
-              get(/databases/$(database)/documents/postagens/$(postagemId)).data
-            && get(/databases/$(database)/documents/postagens/$(postagemId))
-                .data.visivelPara.hasAny([request.auth.uid])
-          )
+        allow read: if canReadPost(
+          get(/databases/$(database)/documents/postagens/$(postagemId)).data
         );
         allow create: if signedIn()
-          && request.resource.data.autorId == request.auth.uid;
-        allow update, delete: if false;
+          && canReadPost(get(/databases/$(database)/documents/postagens/$(postagemId)).data)
+          && request.resource.data.keys().hasOnly([
+            'autorId', 'autorNome', 'texto', 'criadoEm'
+          ])
+          && request.resource.data.autorId == request.auth.uid
+          && request.resource.data.texto is string
+          && request.resource.data.texto.size() > 0
+          && request.resource.data.texto.size() <= 1000;
+        allow update: if false;
+        allow delete: if signedIn() && resource.data.autorId == request.auth.uid;
       }
     }
 
-    // ---- Rateio (divisão de custos) ----
     match /rateios/{documentId} {
       allow read: if signedIn() && (
         resource.data.organizadorId == request.auth.uid
-        || (
-          'participantesUids' in resource.data
-          && resource.data.participantesUids.hasAny([request.auth.uid])
-        )
+        || resource.data.participantesUids.hasAny([request.auth.uid])
       );
-      // Só o organizador da partida cria/recalcula/fecha o rateio.
       allow create: if signedIn()
-        && request.resource.data.organizadorId == request.auth.uid;
+        && request.resource.data.keys().hasOnly([
+          'partidaId', 'organizadorId', 'visibilidade', 'participantesUids',
+          'conviteContatoKeys', 'valorQuadra', 'taxaPercentual', 'status',
+          'atualizadoEm'
+        ])
+        && documentId == request.resource.data.partidaId
+        && get(/databases/$(database)/documents/partidas/$(documentId))
+          .data.organizadorId == request.auth.uid
+        && request.resource.data.organizadorId == request.auth.uid
+        && request.resource.data.status == 'ABERTO';
       allow update: if signedIn()
-        && resource.data.organizadorId == request.auth.uid;
+        && resource.data.organizadorId == request.auth.uid
+        && request.resource.data.organizadorId == request.auth.uid
+        && request.resource.data.partidaId == resource.data.partidaId
+        && request.resource.data.status in ['ABERTO', 'FECHADO', 'CANCELADO']
+        && unchanged(['partidaId', 'organizadorId']);
       allow delete: if false;
     }
 
@@ -403,23 +531,37 @@ service cloud.firestore {
       allow read: if signedIn() && (
         resource.data.organizadorId == request.auth.uid
         || resource.data.idUserUid == request.auth.uid
-        || (
-          'participantesUids' in resource.data
-          && resource.data.participantesUids.hasAny([request.auth.uid])
-        )
       );
       allow create: if signedIn()
-        && request.resource.data.organizadorId == request.auth.uid;
-      allow update: if signedIn() && (
-        resource.data.organizadorId == request.auth.uid
-        || (
-          resource.data.idUserUid == request.auth.uid
+        && request.resource.data.keys().hasOnly([
+          'rateioPartidaId', 'organizadorId', 'visibilidade',
+          'participantesUids', 'conviteContatoKeys', 'partidaMembroId',
+          'partidaMembroDocId', 'idUserCompat', 'idUserUid', 'nome',
+          'valorQuadra', 'taxaServico', 'valorTotal', 'status',
+          'atualizadoEm'
+        ])
+        && getAfter(/databases/$(database)/documents/rateios/$(request.resource.data.rateioPartidaId))
+          .data.organizadorId == request.auth.uid
+        && request.resource.data.organizadorId == request.auth.uid
+        && documentId == request.resource.data.rateioPartidaId + '_'
+          + request.resource.data.partidaMembroDocId
+        && exists(/databases/$(database)/documents/partidas/$(request.resource.data.rateioPartidaId)/membros/$(request.resource.data.partidaMembroDocId))
+        && request.resource.data.status == 'PENDENTE';
+      allow update: if signedIn() && request.resource.data.status != 'PAGO' && (
+        (resource.data.organizadorId == request.auth.uid
+          && request.resource.data.organizadorId == resource.data.organizadorId
+          && request.resource.data.rateioPartidaId == resource.data.rateioPartidaId
+          && request.resource.data.partidaMembroDocId == resource.data.partidaMembroDocId
+          && request.resource.data.idUserUid == resource.data.idUserUid
+          && request.resource.data.status in ['PENDENTE', 'ISENTO']
           && changedOnly([
-            'status', 'pagoEm', 'metodoPagamento',
-            'comprovanteUrl', 'atualizadoEm'
-          ])
-          && request.resource.data.status == 'PAGO'
-        )
+            'visibilidade', 'participantesUids', 'conviteContatoKeys',
+            'partidaMembroId', 'idUserCompat', 'nome', 'valorQuadra',
+            'taxaServico', 'valorTotal', 'status', 'atualizadoEm'
+          ]))
+        || (resource.data.idUserUid == request.auth.uid
+          && request.resource.data.status == resource.data.status
+          && changedOnly(['metodoPagamento', 'comprovanteUrl', 'atualizadoEm']))
       );
       allow delete: if false;
     }

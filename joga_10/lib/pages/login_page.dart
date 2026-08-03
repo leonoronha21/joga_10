@@ -1,12 +1,10 @@
 import 'package:flutter/material.dart';
 
-import 'package:joga_10/config/build_config.dart';
+import 'package:joga_10/application/use_cases/entrar_com_google.dart';
 import 'package:joga_10/core/app_dependencies.dart';
 import 'package:joga_10/pages/cadastro_page.dart';
 import 'package:joga_10/pages/esqueci_senha_page.dart';
-import 'package:joga_10/pages/home_shell.dart';
 import 'package:joga_10/theme/app_colors.dart';
-import 'package:joga_10/widgets/partida_link_redirect.dart';
 
 class LoginPage extends StatefulWidget {
   final int? redirectPartidaId;
@@ -31,7 +29,8 @@ class _LoginPageState extends State<LoginPage> {
   }
 
   Future<void> _entrar() async {
-    if (!BuildConfig.localAuthEnabled) {
+    if (_loading) return;
+    if (!AppDependenciesScope.of(context).backend.isDemo) {
       _msg('Entre com Google para acessar o app.');
       return;
     }
@@ -62,49 +61,54 @@ class _LoginPageState extends State<LoginPage> {
   }
 
   Future<void> _entrarComGoogle() async {
+    if (_loading) return;
+    final dependencies = AppDependenciesScope.of(context);
+    dependencies.firebaseSessionCoordinator.beginProfileSync();
     setState(() => _loading = true);
     try {
-      final dependencies = AppDependenciesScope.of(context);
-      final usuario = await dependencies.autenticacaoFirebase.entrarComGoogle();
-      if (usuario == null || !mounted) return;
-      await dependencies.sessao.salvar(usuario);
+      final resultado = await dependencies.entrarComGoogle.execute();
+      if (!resultado.sucesso) {
+        dependencies.firebaseSessionCoordinator.failProfileSync();
+        if (mounted) _msg(_mensagemFalhaGoogle(resultado.falha!));
+        return;
+      }
+      dependencies.firebaseSessionCoordinator.confirmProfile();
       if (!mounted) return;
       _concluirLogin();
-    } catch (erro) {
-      _msg(_mensagemErroGoogle(erro));
+    } catch (error) {
+      dependencies.firebaseSessionCoordinator.failProfileSync();
+      debugPrint('google_login_ui_failed type=${error.runtimeType}');
+      if (mounted) _msg('Nao foi possivel concluir a entrada com Google.');
     } finally {
       if (mounted) setState(() => _loading = false);
     }
   }
 
-  String _mensagemErroGoogle(Object erro) {
-    final texto = erro.toString();
-    if (texto.contains('sign_in_failed') ||
-        texto.contains('ApiException: 10')) {
-      return 'Login Google ainda não está habilitado para este app.';
-    }
-    if (texto.contains('permission-denied')) {
-      return 'Login concluído, mas não foi possível sincronizar o perfil.';
-    }
-    return 'Nao foi possivel entrar com Google.';
+  String _mensagemFalhaGoogle(TipoFalhaEntradaGoogle falha) {
+    return switch (falha) {
+      TipoFalhaEntradaGoogle.cancelada => 'Entrada com Google cancelada.',
+      TipoFalhaEntradaGoogle.permissaoNegada =>
+        'Sem permissao para sincronizar o perfil. Nenhuma sessao foi aberta.',
+      TipoFalhaEntradaGoogle.timeout =>
+        'A entrada expirou. Verifique a conexao e tente novamente.',
+      TipoFalhaEntradaGoogle.sincronizacao =>
+        'Nao foi possivel confirmar o perfil. Nenhuma sessao foi aberta.',
+      TipoFalhaEntradaGoogle.indisponivel =>
+        'Login Google ainda nao esta habilitado para este app.',
+      TipoFalhaEntradaGoogle.rede => 'Sem conexao para confirmar a entrada.',
+      TipoFalhaEntradaGoogle.desconhecida =>
+        'Nao foi possivel entrar com Google.',
+    };
   }
 
   void _concluirLogin() {
-    final partidaPendente =
-        AppDependenciesScope.of(context).convites.consumirPartidaPendente();
-    final redirectId = widget.redirectPartidaId ?? partidaPendente;
-    final destino = redirectId == null
-        ? const HomeShell()
-        : PartidaLinkRedirect(
-            partidaId: redirectId,
-            child: const HomeShell(),
-          );
+    final dependencies = AppDependenciesScope.of(context);
+    final redirectId = widget.redirectPartidaId;
+    if (redirectId != null) {
+      dependencies.convites.guardarPartidaPendente(redirectId);
+    }
 
-    Navigator.pushAndRemoveUntil(
-      context,
-      MaterialPageRoute(builder: (_) => destino),
-      (route) => false,
-    );
+    Navigator.pushNamedAndRemoveUntil(context, '/', (route) => false);
   }
 
   void _msg(String texto) {
@@ -114,7 +118,7 @@ class _LoginPageState extends State<LoginPage> {
   @override
   Widget build(BuildContext context) {
     final redirectId = widget.redirectPartidaId;
-    const localAuthEnabled = BuildConfig.localAuthEnabled;
+    final localAuthEnabled = AppDependenciesScope.of(context).backend.isDemo;
     return Scaffold(
       body: Column(
         children: [

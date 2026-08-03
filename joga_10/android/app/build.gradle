@@ -21,10 +21,47 @@ if (keystorePropertiesFile.exists()) {
         keystoreProperties.load(reader)
     }
 }
-def hasReleaseSigning = keystoreProperties['storeFile'] != null &&
-        keystoreProperties['storePassword'] != null &&
-        keystoreProperties['keyAlias'] != null &&
-        keystoreProperties['keyPassword'] != null
+
+def releaseSigningFields = ['storeFile', 'storePassword', 'keyAlias', 'keyPassword']
+def missingReleaseSigningFields = releaseSigningFields.findAll { field ->
+    def value = keystoreProperties[field]
+    value == null || value.toString().trim().isEmpty()
+}
+def releaseStoreFile = missingReleaseSigningFields.contains('storeFile')
+        ? null
+        : file(keystoreProperties['storeFile'].toString())
+def releaseSigningErrors = []
+if (!keystorePropertiesFile.exists()) {
+    releaseSigningErrors.add(
+            'android/key.properties nao foi encontrado. Crie-o fora do controle de versao.'
+    )
+} else {
+    if (!missingReleaseSigningFields.isEmpty()) {
+        releaseSigningErrors.add(
+                'Campos ausentes ou vazios em android/key.properties: ' +
+                        missingReleaseSigningFields.join(', ') + '.'
+        )
+    }
+    if (releaseStoreFile != null && !releaseStoreFile.isFile()) {
+        releaseSigningErrors.add(
+                'O arquivo indicado por storeFile em android/key.properties nao existe.'
+        )
+    }
+}
+
+// A falta da chave deve bloquear apenas tarefas que realmente executam uma
+// variante release. Debug, analyze, tests e consultas Gradle continuam livres.
+gradle.taskGraph.whenReady { taskGraph ->
+    def hasReleaseTask = taskGraph.allTasks.any { task ->
+        task.project == project && task.name.toLowerCase().contains('release')
+    }
+    if (hasReleaseTask && !releaseSigningErrors.isEmpty()) {
+        throw new GradleException(
+                'Assinatura Android release invalida:\n- ' +
+                        releaseSigningErrors.join('\n- ')
+        )
+    }
+}
 
 def flutterVersionCode = localProperties.getProperty('flutter.versionCode')
 if (flutterVersionCode == null) {
@@ -68,10 +105,10 @@ android {
 
     signingConfigs {
         release {
-            if (hasReleaseSigning) {
+            if (missingReleaseSigningFields.isEmpty()) {
                 keyAlias keystoreProperties['keyAlias']
                 keyPassword keystoreProperties['keyPassword']
-                storeFile file(keystoreProperties['storeFile'])
+                storeFile releaseStoreFile
                 storePassword keystoreProperties['storePassword']
             }
         }
@@ -85,7 +122,7 @@ android {
         release {
             manifestPlaceholders["USES_CLEARTEXT_TRAFFIC"] = "false"
             manifestPlaceholders["WALLET_API_ENABLED"] = "false"
-            signingConfig hasReleaseSigning ? signingConfigs.release : signingConfigs.debug
+            signingConfig signingConfigs.release
         }
     }
 }

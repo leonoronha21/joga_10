@@ -1,21 +1,32 @@
-import 'package:firebase_auth/firebase_auth.dart';
+import 'package:joga_10/config/build_config.dart';
 
+/// Adaptador temporario entre IDs textuais Firebase e modelos legados `int`.
+///
+/// A selecao do backend e explicita e independente da presenca momentanea de
+/// um usuario. No modo Firebase, [habilitado] permanece `true` mesmo sem UID:
+/// assim repositorios hibridos falham fechados em vez de cair no legado.
 class FirestoreCompatIds {
   FirestoreCompatIds._();
 
   static final Map<String, Map<int, String>> _documentos = {};
+  static BackendConfig _backend = const BackendConfig.firebase();
+  static String? Function() _usuarioUidProvider = () => null;
 
-  static bool get habilitado {
-    try {
-      return FirebaseAuth.instance.currentUser != null;
-    } catch (_) {
-      return false;
-    }
+  static void configurar({
+    required BackendConfig backend,
+    required String? Function() usuarioUidProvider,
+  }) {
+    _backend = backend;
+    _usuarioUidProvider = usuarioUidProvider;
+    _documentos.clear();
   }
 
+  static bool get habilitado => _backend.isFirebase;
+
   static String? get usuarioUid {
+    if (!_backend.isFirebase) return null;
     try {
-      return FirebaseAuth.instance.currentUser?.uid;
+      return _usuarioUidProvider();
     } catch (_) {
       return null;
     }

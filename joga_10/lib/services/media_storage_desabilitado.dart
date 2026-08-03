@@ -10,7 +10,7 @@ class MediaStorageDesabilitado implements MediaStorageContract {
 
   @override
   String get mensagemIndisponivel =>
-      'Fotos estao desativadas nesta demonstracao no plano Spark.';
+      'Envio de imagens indisponivel: o bucket remoto nao esta configurado.';
 
   @override
   Future<MidiaArmazenada> enviar({

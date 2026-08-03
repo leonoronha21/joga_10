@@ -78,6 +78,10 @@ class ComentarioRepository {
         'comentariosCount': FieldValue.increment(1),
       });
       await batch.commit();
+      final confirmado = await post.reference.get();
+      if (!confirmado.exists) {
+        throw StateError('Não foi possível confirmar o comentário.');
+      }
       return;
     }
     if (postagemId < 0 && autorId == LocalDemoData.adminId) {
@@ -111,10 +115,6 @@ class ComentarioRepository {
     if (conhecido != null) {
       final d = await ref.doc(conhecido).get();
       if (d.exists) return d;
-    }
-    final docs = await ref.get();
-    for (final d in docs.docs) {
-      if (FirestoreCompatIds.registrar('postagens', d.id) == id) return d;
     }
     return null;
   }

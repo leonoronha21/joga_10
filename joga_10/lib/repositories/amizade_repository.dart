@@ -33,11 +33,11 @@ class AmizadeRepository {
       final docs = await _firestore
           .collection('amizades')
           .where('usuarios', arrayContains: uid)
+          .where('status', isEqualTo: 'ACEITO')
           .get();
       final amigos = <Usuario>[];
       for (final d in docs.docs) {
         final m = d.data();
-        if (m['status'] != 'ACEITO') continue;
         final outro = _outroUid(m, uid);
         if (outro == null) continue;
         final u =
@@ -97,9 +97,9 @@ class AmizadeRepository {
     final docs = await _firestore
         .collection('amizades')
         .where('usuarios', arrayContains: uid)
+        .where('status', isEqualTo: 'ACEITO')
         .get();
     return docs.docs
-        .where((d) => d.data()['status'] == 'ACEITO')
         .map((d) => _outroUid(d.data(), uid))
         .whereType<String>()
         .toList();
@@ -112,11 +112,11 @@ class AmizadeRepository {
       final docs = await _firestore
           .collection('amizades')
           .where('destinatarioId', isEqualTo: uid)
+          .where('status', isEqualTo: 'PENDENTE')
           .get();
       final pedidos = <PedidoAmizade>[];
       for (final d in docs.docs) {
         final m = d.data();
-        if (m['status'] != 'PENDENTE') continue;
         final solicitante = m['solicitanteId'] as String?;
         if (solicitante == null) continue;
         final u = await _firestore
@@ -170,8 +170,15 @@ class AmizadeRepository {
           solicitante: (m['solicitanteId'] as String?) ?? '',
         );
       }
-      final termoLower = termo.trim().toLowerCase();
-      final usuarios = await _firestore.collection('usuariosPublicos').get();
+      final termoBusca = termo.trim();
+      if (termoBusca.isEmpty) return const [];
+      final termoLower = termoBusca.toLowerCase();
+      final usuarios = await _firestore
+          .collection('usuariosPublicos')
+          .where('nomeCompleto', isGreaterThanOrEqualTo: termoBusca)
+          .where('nomeCompleto', isLessThanOrEqualTo: '$termoBusca\uf8ff')
+          .limit(20)
+          .get();
       final resultados = <UsuarioBusca>[];
       for (final u in usuarios.docs) {
         if (u.id == uid) continue;
@@ -262,19 +269,32 @@ class AmizadeRepository {
         throw StateError('Perfil nao encontrado.');
       }
       final ref = _firestore.collection('amizades').doc(_pairId(uid, outroUid));
-      final existente = await ref.get();
-      final dadosExistentes = existente.data();
-      final statusAtual = dadosExistentes?['status'] as String?;
-      if (statusAtual == 'ACEITO') return;
-      final usuarios = _usuariosAmizade(dadosExistentes, uid, outroUid);
-      await ref.set({
-        'solicitanteId': uid,
-        'destinatarioId': outroUid,
-        'usuarios': usuarios,
-        'status': 'PENDENTE',
-        'criadoEm': FieldValue.serverTimestamp(),
-        'atualizadoEm': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      await _firestore.runTransaction((transaction) async {
+        final existente = await transaction.get(ref);
+        final dadosExistentes = existente.data();
+        final statusAtual = dadosExistentes?['status'] as String?;
+        // Idempotência: um pedido pendente ou já aceito nunca é sobrescrito.
+        if (statusAtual == 'PENDENTE' || statusAtual == 'ACEITO') return;
+        final dados = {
+          'solicitanteId': uid,
+          'destinatarioId': outroUid,
+          'usuarios': _usuariosAmizade(dadosExistentes, uid, outroUid),
+          'status': 'PENDENTE',
+          'criadoEm': FieldValue.serverTimestamp(),
+          'atualizadoEm': FieldValue.serverTimestamp(),
+        };
+        if (existente.exists) {
+          transaction.update(ref, dados);
+        } else {
+          transaction.set(ref, dados);
+        }
+      });
+      final persistido = await ref.get();
+      final statusPersistido = persistido.data()?['status'] as String?;
+      if (!persistido.exists ||
+          (statusPersistido != 'PENDENTE' && statusPersistido != 'ACEITO')) {
+        throw StateError('Não foi possível confirmar o pedido de amizade.');
+      }
       return;
     }
     if (meuId == LocalDemoData.adminId) {
@@ -323,11 +343,27 @@ class AmizadeRepository {
     final status = aceitar ? 'ACEITO' : 'RECUSADO';
     if (FirestoreCompatIds.habilitado) {
       final doc = await _amizadeDoc(amizadeId);
-      if (doc == null) return;
-      await doc.reference.update({
-        'status': status,
-        'atualizadoEm': FieldValue.serverTimestamp(),
+      if (doc == null) throw StateError('Pedido de amizade não encontrado.');
+      await _firestore.runTransaction((transaction) async {
+        final atual = await transaction.get(doc.reference);
+        final dados = atual.data();
+        if (!atual.exists || dados == null) {
+          throw StateError('Pedido de amizade não encontrado.');
+        }
+        final statusAtual = dados['status'] as String?;
+        if (statusAtual == status) return;
+        if (statusAtual != 'PENDENTE') {
+          throw StateError('Este pedido de amizade já foi respondido.');
+        }
+        transaction.update(doc.reference, {
+          'status': status,
+          'atualizadoEm': FieldValue.serverTimestamp(),
+        });
       });
+      final persistido = await doc.reference.get();
+      if (persistido.data()?['status'] != status) {
+        throw StateError('Não foi possível confirmar a resposta do pedido.');
+      }
       return;
     }
     if (amizadeId < 0) {
@@ -385,13 +421,7 @@ class AmizadeRepository {
   }
 
   Future<String?> _uidUsuario(int id) async {
-    final conhecido = FirestoreCompatIds.documento('usuarios', id);
-    if (conhecido != null) return conhecido;
-    final docs = await _firestore.collection('usuariosPublicos').get();
-    for (final d in docs.docs) {
-      if (FirestoreCompatIds.registrar('usuarios', d.id) == id) return d.id;
-    }
-    return null;
+    return FirestoreCompatIds.documento('usuarios', id);
   }
 
   Future<DocumentSnapshot<Map<String, dynamic>>?> _amizadeDoc(int id) async {
@@ -400,10 +430,6 @@ class AmizadeRepository {
     if (conhecido != null) {
       final d = await ref.doc(conhecido).get();
       if (d.exists) return d;
-    }
-    final docs = await ref.get();
-    for (final d in docs.docs) {
-      if (FirestoreCompatIds.registrar('amizades', d.id) == id) return d;
     }
     return null;
   }

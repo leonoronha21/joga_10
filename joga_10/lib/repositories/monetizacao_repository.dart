@@ -548,10 +548,14 @@ class MonetizacaoRepository implements MonetizacaoRepositoryContract {
         await _firestore.collection('rateios').doc(partidaDoc.id).get();
     if (!rateioDoc.exists) return null;
     final m = rateioDoc.data() ?? const {};
-    final cobrancasDocs = await _firestore
+    final meuUid = FirestoreCompatIds.usuarioUid;
+    final souOrganizador = m['organizadorId'] == meuUid;
+    final cobrancasQuery = _firestore
         .collection('cobrancas')
-        .where('rateioPartidaId', isEqualTo: partidaDoc.id)
-        .get();
+        .where('rateioPartidaId', isEqualTo: partidaDoc.id);
+    final cobrancasDocs = await (souOrganizador
+        ? cobrancasQuery.where('organizadorId', isEqualTo: meuUid).get()
+        : cobrancasQuery.where('idUserUid', isEqualTo: meuUid).get());
     final cobrancas = cobrancasDocs.docs.map(_cobrancaDeDoc).toList();
     cobrancas.sort((a, b) {
       final qa = a.quitado ? 1 : 0;
@@ -640,6 +644,7 @@ class MonetizacaoRepository implements MonetizacaoRepositoryContract {
             'conviteContatoKeys': conviteContatoKeys,
           'partidaMembroId': FirestoreCompatIds.registrar(
               'partidas/${partidaDoc.id}/membros', membro.id),
+          'partidaMembroDocId': membro.id,
           'idUserCompat': idUserCompat,
           'idUserUid': uid,
           'nome': (md['nome'] as String?) ?? '',
@@ -663,31 +668,19 @@ class MonetizacaoRepository implements MonetizacaoRepositoryContract {
     String? comprovanteUrl,
   }) async {
     final doc = await _cobrancaDocPorId(cobrancaId);
-    if (doc == null) return;
+    if (doc == null) throw StateError('Cobrança não encontrada.');
     if (status == CobrancaStatus.pago) {
-      final valorTotal = (doc.data()?['valorTotal'] as num?)?.toDouble() ?? 0;
-      await _pagamentos.pagar(
-        SolicitacaoPagamento(
-          referenciaCobranca: doc.id,
-          valorCentavos: (valorTotal * 100).round(),
-          descricao: 'Rateio Joga10',
-          metadados: {
-            if (metodoPagamento != null) 'metodoPagamento': metodoPagamento,
-            if (comprovanteUrl != null) 'comprovanteUrl': comprovanteUrl,
-          },
-        ),
+      throw StateError(
+        'A confirmação de pagamento deve ser feita pelo provedor seguro.',
       );
     }
     await doc.reference.update({
       'status': status,
-      'pagoEm':
-          status == CobrancaStatus.pago ? FieldValue.serverTimestamp() : null,
-      'metodoPagamento': status == CobrancaStatus.pago
-          ? metodoPagamento ?? _pagamentos.nome
-          : null,
-      'comprovanteUrl': status == CobrancaStatus.pago ? comprovanteUrl : null,
       'atualizadoEm': FieldValue.serverTimestamp(),
     });
+    if ((await doc.reference.get()).data()?['status'] != status) {
+      throw StateError('Não foi possível confirmar a atualização da cobrança.');
+    }
   }
 
   RateioCobranca _cobrancaDeDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
@@ -718,10 +711,6 @@ class MonetizacaoRepository implements MonetizacaoRepositoryContract {
       final d = await ref.doc(conhecido).get();
       if (d.exists) return d;
     }
-    final docs = await ref.get();
-    for (final d in docs.docs) {
-      if (FirestoreCompatIds.registrar('partidas', d.id) == id) return d;
-    }
     return null;
   }
 
@@ -748,11 +737,10 @@ class MonetizacaoRepository implements MonetizacaoRepositoryContract {
 
   Future<DocumentSnapshot<Map<String, dynamic>>?> _rateioDocPorId(
       int id) async {
-    final docs = await _firestore.collection('rateios').get();
-    for (final d in docs.docs) {
-      if (FirestoreCompatIds.registrar('rateios', d.id) == id) return d;
-    }
-    return null;
+    final conhecido = FirestoreCompatIds.documento('rateios', id);
+    if (conhecido == null) return null;
+    final doc = await _firestore.collection('rateios').doc(conhecido).get();
+    return doc.exists ? doc : null;
   }
 
   Future<DocumentSnapshot<Map<String, dynamic>>?> _cobrancaDocPorId(
@@ -762,10 +750,6 @@ class MonetizacaoRepository implements MonetizacaoRepositoryContract {
     if (conhecido != null) {
       final d = await ref.doc(conhecido).get();
       if (d.exists) return d;
-    }
-    final docs = await ref.get();
-    for (final d in docs.docs) {
-      if (FirestoreCompatIds.registrar('cobrancas', d.id) == id) return d;
     }
     return null;
   }
