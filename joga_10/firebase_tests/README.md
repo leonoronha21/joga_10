@@ -15,7 +15,10 @@ corrigida para as dependências diretas e transitivas da suíte. Antes de remove
 esse override numa atualização da CLI, valide `npm ls tar --all`,
 `npm audit --package-lock-only` e `npm test`.
 O override de gRPC se restringe ao SDK do Firestore usado por esta suíte.
-Verifique a compatibilidade dos testes antes de remover qualquer um deles.
+Os overrides de `glob`, `uuid` e `@opentelemetry/core` cobrem avisos
+transitivos cujas versões corrigidas ainda não entram nos intervalos dos
+pacotes pais. Mantenha as versões fixas até que os pacotes pais as adotem
+e valide a suíte antes de remover os overrides.
 
 No Windows/PowerShell, a partir desta pasta:
 
