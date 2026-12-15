@@ -7,14 +7,27 @@ produção.
 
 ## Execução única
 
+Use Node.js 22 ou superior. Para os emuladores, instale Java 21 ou superior
+(Java 25 é recomendado para as próximas versões da CLI).
+
+A CLI do Firebase ainda declara `tar` 7.x. O `overrides` mantém a versão
+corrigida para as dependências diretas e transitivas da suíte. Antes de remover
+esse override numa atualização da CLI, valide `npm ls tar --all`,
+`npm audit --package-lock-only` e `npm test`.
+O override de gRPC se restringe ao SDK do Firestore usado por esta suíte.
+Os overrides de `glob`, `uuid` e `@opentelemetry/core` cobrem avisos
+transitivos cujas versões corrigidas ainda não entram nos intervalos dos
+pacotes pais. Mantenha as versões fixas até que os pacotes pais as adotem
+e valide a suíte antes de remover os overrides.
+
 No Windows/PowerShell, a partir desta pasta:
 
 ```powershell
-npm.cmd install --no-audit --no-fund
+npm.cmd ci
 npm.cmd test
 ```
 
-Nos demais ambientes, use `npm install` e `npm test`. O script sobe Auth
+Nos demais ambientes, use `npm ci` e `npm test`. O script sobe Auth
 (`9099`), Firestore (`8080`) e Storage (`9199`), executa `test/rules.test.mjs` e
 encerra os emuladores. A UI local está configurada na porta `4000` para uso
 manual com `firebase emulators:start --project demo-joga10`.

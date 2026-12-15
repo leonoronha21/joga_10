@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
     "test": "node scripts/run-emulator-tests.mjs",
@@ -15,6 +15,17 @@
     "async": "^3.2.6",
     "firebase": "^12.1.0",
     "firebase-admin": "^13.4.0",
-    "firebase-tools": "^14.11.2"
+    "firebase-tools": "^15.39.0"
+  },
+  "overrides": {
+    "tar": "8.1.8",
+    "@firebase/firestore": {
+      "@grpc/grpc-js": "1.14.7"
+    },
+    "uuid@^9": "11.1.1",
+    "@google-cloud/pubsub": {
+      "@opentelemetry/core": "2.8.0"
+    },
+    "glob": "14.0.9"
   }
 }
