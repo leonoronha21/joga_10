@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'package:joga_10/domain/services/buscar_partidas_com_vagas.dart';
 import 'package:joga_10/model/Partida.dart';
 import 'package:joga_10/pages/criar_partida_page.dart';
 import 'package:joga_10/pages/partida_detalhe_page.dart';
@@ -18,7 +19,9 @@ class PartidasPage extends StatefulWidget {
 
 class _PartidasPageState extends State<PartidasPage> {
   final _repo = PartidaRepository();
-  String _filtro = 'minhas';
+  String _filtro = 'publicas';
+  String _buscaLocal = '';
+  String? _modalidade;
   late Future<List<Partida>> _futuro;
 
   @override
@@ -35,20 +38,26 @@ class _PartidasPageState extends State<PartidasPage> {
         return _repo.listarPublicas();
       case 'historico':
         return (await _repo.listarPorUsuario(id))
-            .where((partida) =>
-                partida.status == PartidaStatus.finalizada ||
-                partida.status == PartidaStatus.cancelada)
+            .where(
+              (partida) =>
+                  partida.status == PartidaStatus.finalizada ||
+                  partida.status == PartidaStatus.cancelada,
+            )
             .toList();
       default:
         return (await _repo.listarPorUsuario(id))
-            .where((partida) =>
-                partida.status == PartidaStatus.agendada ||
-                partida.status == PartidaStatus.emAndamento)
+            .where(
+              (partida) =>
+                  partida.status == PartidaStatus.agendada ||
+                  partida.status == PartidaStatus.emAndamento,
+            )
             .toList();
     }
   }
 
-  void _recarregar() => setState(() => _futuro = _carregar());
+  void _recarregar() => setState(() {
+        _futuro = _carregar();
+      });
 
   void _selecionarFiltro(String filtro) {
     if (_filtro == filtro) return;
@@ -59,11 +68,27 @@ class _PartidasPageState extends State<PartidasPage> {
   }
 
   Future<void> _abrirCriar() async {
-    final criou = await Navigator.push<bool>(
+    final partidaId = await Navigator.push<int>(
       context,
       MaterialPageRoute(builder: (_) => const CriarPartidaPage()),
     );
-    if (criou == true) _recarregar();
+    if (!mounted || partidaId == null) return;
+    await _abrirDetalhe(partidaId, voltarParaMinhas: true);
+  }
+
+  Future<void> _abrirDetalhe(
+    int partidaId, {
+    bool voltarParaMinhas = false,
+  }) async {
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PartidaDetalhePage(partidaId: partidaId),
+      ),
+    );
+    if (!mounted) return;
+    if (voltarParaMinhas) _filtro = 'minhas';
+    _recarregar();
   }
 
   String get _msgVazio {
@@ -71,7 +96,9 @@ class _PartidasPageState extends State<PartidasPage> {
       case 'minhas':
         return 'Você ainda não participa de nenhuma partida aberta.';
       case 'publicas':
-        return 'Nenhuma partida pública disponível no momento.';
+        return _buscaLocal.trim().isNotEmpty || _modalidade != null
+            ? 'Nenhuma partida com vaga para esse filtro. Tente outro local ou esporte.'
+            : 'Nenhuma partida pública futura com vaga no momento.';
       case 'historico':
         return 'Nenhuma partida no histórico ainda.';
       default:
@@ -82,13 +109,6 @@ class _PartidasPageState extends State<PartidasPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _abrirCriar,
-        backgroundColor: AppColors.primary,
-        foregroundColor: Colors.white,
-        icon: const Icon(Icons.add),
-        label: const Text('Nova partida'),
-      ),
       body: Column(
         children: [
           GradientHeader(
@@ -102,16 +122,63 @@ class _PartidasPageState extends State<PartidasPage> {
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-            child: Row(
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
               children: [
+                _filtroBtn('Encontrar partidas', 'publicas'),
                 _filtroBtn('Minhas', 'minhas'),
-                const SizedBox(width: 8),
-                _filtroBtn('Públicas', 'publicas'),
-                const SizedBox(width: 8),
                 _filtroBtn('Histórico', 'historico'),
               ],
             ),
           ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: FilledButton.icon(
+                onPressed: _abrirCriar,
+                icon: const Icon(Icons.person_add_alt_1_outlined),
+                label: const Text('Preciso de jogadores'),
+              ),
+            ),
+          ),
+          if (_filtro == 'publicas')
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextFormField(
+                      initialValue: _buscaLocal,
+                      onChanged: (texto) => setState(() => _buscaLocal = texto),
+                      decoration: const InputDecoration(
+                        labelText: 'Buscar local ou quadra',
+                        prefixIcon: Icon(Icons.search),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  DropdownButton<String>(
+                    value: _modalidade ?? 'TODAS',
+                    onChanged: (valor) => setState(
+                      () => _modalidade = valor == 'TODAS' ? null : valor,
+                    ),
+                    items: [
+                      const DropdownMenuItem(
+                        value: 'TODAS',
+                        child: Text('Todos'),
+                      ),
+                      for (final modalidade in ModalidadePartida.valores)
+                        DropdownMenuItem(
+                          value: modalidade,
+                          child: Text(ModalidadePartida.label(modalidade)),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
           Expanded(
             child: RefreshIndicator(
               color: AppColors.primary,
@@ -123,7 +190,15 @@ class _PartidasPageState extends State<PartidasPage> {
                     return const LoadingView();
                   }
                   if (snapshot.hasError) return _erro();
-                  final partidas = snapshot.data ?? [];
+                  final todas = snapshot.data ?? [];
+                  final partidas = _filtro == 'publicas'
+                      ? buscarPartidasComVagas(
+                          todas,
+                          agora: DateTime.now(),
+                          local: _buscaLocal,
+                          modalidade: _modalidade,
+                        )
+                      : todas;
                   if (partidas.isEmpty) {
                     return ListView(
                       children: [
@@ -150,17 +225,8 @@ class _PartidasPageState extends State<PartidasPage> {
                     separatorBuilder: (_, __) => const SizedBox(height: 12),
                     itemBuilder: (_, index) => _PartidaCard(
                       partida: partidas[index],
-                      onTap: () async {
-                        await Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => PartidaDetalhePage(
-                              partidaId: partidas[index].id,
-                            ),
-                          ),
-                        );
-                        _recarregar();
-                      },
+                      mostrarVagas: _filtro == 'publicas',
+                      onTap: () => _abrirDetalhe(partidas[index].id),
                     ),
                   );
                 },
@@ -183,39 +249,23 @@ class _PartidasPageState extends State<PartidasPage> {
         ],
       );
 
-  Widget _filtroBtn(String label, String value) {
-    final ativo = _filtro == value;
-    return Expanded(
-      child: GestureDetector(
-        onTap: () => _selecionarFiltro(value),
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: ativo ? AppColors.primary : Colors.white,
-            borderRadius: BorderRadius.circular(12),
-            border:
-                Border.all(color: ativo ? AppColors.primary : AppColors.border),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              color: ativo ? Colors.white : AppColors.ink,
-              fontWeight: FontWeight.w700,
-              fontSize: 14,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget _filtroBtn(String label, String value) => ChoiceChip(
+        label: Text(label),
+        selected: _filtro == value,
+        onSelected: (_) => _selecionarFiltro(value),
+      );
 }
 
 class _PartidaCard extends StatelessWidget {
   final Partida partida;
   final VoidCallback onTap;
+  final bool mostrarVagas;
 
-  const _PartidaCard({required this.partida, required this.onTap});
+  const _PartidaCard({
+    required this.partida,
+    required this.onTap,
+    required this.mostrarVagas,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -238,19 +288,15 @@ class _PartidaCard extends StatelessWidget {
                         'lib/assets/img/voleibol.png',
                         width: 24,
                         height: 24,
-                        errorBuilder: (_, __, ___) => Icon(
-                          Icons.sports_volleyball,
-                          color: cor,
-                        ),
+                        errorBuilder: (_, __, ___) =>
+                            Icon(Icons.sports_volleyball, color: cor),
                       )
                     : Image.asset(
                         'lib/assets/img/futebol.png',
                         width: 24,
                         height: 24,
-                        errorBuilder: (_, __, ___) => Icon(
-                          Icons.sports_soccer,
-                          color: cor,
-                        ),
+                        errorBuilder: (_, __, ___) =>
+                            Icon(Icons.sports_soccer, color: cor),
                       ),
               ),
               const SizedBox(width: 12),
@@ -335,7 +381,11 @@ class _PartidaCard extends StatelessWidget {
                 const Icon(Icons.group, size: 18, color: AppColors.inkMuted),
                 const SizedBox(width: 6),
                 Text(
-                  '${partida.membros.length}',
+                  mostrarVagas
+                      ? (partida.vagasAbertas == 1
+                          ? '1 vaga'
+                          : '${partida.vagasAbertas} vagas')
+                      : '${partida.membros.length}',
                   style: const TextStyle(color: AppColors.inkMuted),
                 ),
               ],

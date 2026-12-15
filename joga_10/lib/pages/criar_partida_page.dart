@@ -34,6 +34,7 @@ class _CriarPartidaPageState extends State<CriarPartidaPage> {
   String _recorrencia = TipoRecorrenciaPartida.nenhuma;
   DateTime? _recorrenciaAte;
   final List<PartidaMembro> _membros = [];
+  PartidaMembro? _organizador;
 
   bool _carregando = true;
   bool _salvando = false;
@@ -47,13 +48,18 @@ class _CriarPartidaPageState extends State<CriarPartidaPage> {
   Future<void> _init() async {
     try {
       final estabs = await _estabRepo.listarTodos();
-      // adiciona o organizador ao Time 1 por padrão
-      final nome = Sessao.instance.atual?.nomeCompleto ?? 'Eu';
-      final id = Sessao.instance.atual?.id;
-      _membros.add(PartidaMembro(idUser: id, equipe: Equipe.time1, nome: nome));
+      final usuario =
+          Sessao.instance.atual ?? await Sessao.instance.restaurarLocal();
+      final organizador = PartidaMembro(
+        idUser: usuario?.id,
+        equipe: Equipe.time1,
+        nome: usuario?.nomeCompleto ?? 'Eu',
+      );
       if (mounted) {
         setState(() {
           _estabs = estabs;
+          _organizador = organizador;
+          _membros.add(organizador);
           _carregando = false;
         });
       }
@@ -101,7 +107,7 @@ class _CriarPartidaPageState extends State<CriarPartidaPage> {
     final data = await showDatePicker(
       context: context,
       initialDate: agora,
-      firstDate: agora.subtract(const Duration(days: 1)),
+      firstDate: DateTime(agora.year, agora.month, agora.day),
       lastDate: agora.add(const Duration(days: 365)),
     );
     if (data == null || !mounted) return;
@@ -111,8 +117,13 @@ class _CriarPartidaPageState extends State<CriarPartidaPage> {
     );
     if (hora == null || !mounted) return;
     setState(() {
-      _dataHora =
-          DateTime(data.year, data.month, data.day, hora.hour, hora.minute);
+      _dataHora = DateTime(
+        data.year,
+        data.month,
+        data.day,
+        hora.hour,
+        hora.minute,
+      );
       if (_recorrencia != TipoRecorrenciaPartida.nenhuma &&
           _recorrenciaAte == null) {
         _recorrenciaAte = _fimPadraoRecorrencia(_dataHora!, _recorrencia);
@@ -198,6 +209,7 @@ class _CriarPartidaPageState extends State<CriarPartidaPage> {
   }
 
   Future<void> _salvar() async {
+    if (_salvando) return;
     if (_estabSel == null) {
       _msg('Selecione o estabelecimento.');
       return;
@@ -206,19 +218,24 @@ class _CriarPartidaPageState extends State<CriarPartidaPage> {
       _msg('Escolha a data e a hora.');
       return;
     }
+    if (!_dataHora!.isAfter(DateTime.now())) {
+      _msg('Escolha uma data e hora futuras para publicar a partida.');
+      return;
+    }
     if (_recorrencia != TipoRecorrenciaPartida.nenhuma &&
         _recorrenciaAte == null) {
       _msg('Escolha até quando a partida deverá se repetir.');
       return;
     }
-    final id = await Sessao.instance.usuarioId;
-    if (id == null) {
-      _msg('Sessão expirada. Faça login novamente.');
-      return;
-    }
     setState(() => _salvando = true);
     try {
-      await _partidaRepo.criar(
+      final id = await Sessao.instance.usuarioId;
+      if (!mounted) return;
+      if (id == null) {
+        _msg('Sessão expirada. Faça login novamente.');
+        return;
+      }
+      final partidaId = await _partidaRepo.criar(
         idEstabelecimento: _estabSel!.id,
         organizadorId: id,
         duracao: _duracao,
@@ -232,7 +249,7 @@ class _CriarPartidaPageState extends State<CriarPartidaPage> {
         recorrenciaAte: _recorrenciaAte,
       );
       if (!mounted) return;
-      Navigator.pop(context, true);
+      Navigator.pop(context, partidaId);
     } catch (e) {
       _msg('Erro ao criar a partida.');
     } finally {
@@ -246,7 +263,7 @@ class _CriarPartidaPageState extends State<CriarPartidaPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Nova partida')),
+      appBar: AppBar(title: const Text('Publicar partida')),
       body: _carregando
           ? const LoadingView()
           : ListView(
@@ -433,6 +450,24 @@ class _CriarPartidaPageState extends State<CriarPartidaPage> {
                       ),
                     ),
                   ],
+                ],
+                if (_organizador case final organizador?) ...[
+                  const SizedBox(height: 12),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Também vou jogar'),
+                    subtitle: const Text(
+                      'Desative se você só for organizar a partida.',
+                    ),
+                    value: _membros.contains(organizador),
+                    onChanged: (joga) => setState(() {
+                      if (joga) {
+                        _membros.insert(0, organizador);
+                      } else {
+                        _membros.remove(organizador);
+                      }
+                    }),
+                  ),
                 ],
                 const SizedBox(height: 20),
                 Row(

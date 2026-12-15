@@ -33,6 +33,7 @@ class _PartidaDetalhePageState extends State<PartidaDetalhePage> {
   Future<Partida?>? _futuro;
   int? _meuId;
   String? _meuNome;
+  bool _entrando = false;
 
   @override
   void didChangeDependencies() {
@@ -89,14 +90,24 @@ class _PartidaDetalhePageState extends State<PartidaDetalhePage> {
         await Clipboard.setData(ClipboardData(text: link));
         if (!mounted) return;
         _msg(
-            'Jogador adicionado. Nao foi possivel abrir o WhatsApp; link copiado.');
+          'Jogador adicionado. Nao foi possivel abrir o WhatsApp; link copiado.',
+        );
       }
     }
   }
 
   Future<void> _entrarNaPartida(Partida partida) async {
+    if (_entrando) return;
+    setState(() => _entrando = true);
     try {
-      final participacao = await _participar.execute(partida);
+      final atual = await _repo.buscarPorId(partida.id);
+      if (!mounted) return;
+      if (atual == null || !atual.aceitaInscricoesEm(DateTime.now())) {
+        _msg('Esta partida não está mais aceitando inscrições.');
+        _recarregar();
+        return;
+      }
+      final participacao = await _participar.execute(atual);
       if (!mounted) return;
       final mensagem = switch (participacao.resultado) {
         ResultadoParticipacao.requerLogin =>
@@ -118,7 +129,9 @@ class _PartidaDetalhePageState extends State<PartidaDetalhePage> {
     } on StateError catch (erro) {
       _msg(erro.message);
     } catch (_) {
-      _msg('Nao foi possivel entrar na partida.');
+      _msg('Não foi possível entrar na partida.');
+    } finally {
+      if (mounted) setState(() => _entrando = false);
     }
   }
 
@@ -179,8 +192,6 @@ class _PartidaDetalhePageState extends State<PartidaDetalhePage> {
   bool _jaEstouNaPartida(Partida partida, int? id, String nome) {
     return _participar.jaParticipa(partida, id, nome);
   }
-
-  bool _timesCompletos(Partida partida) => _participar.timesCompletos(partida);
 
   bool _souOrganizador(Partida partida) {
     final uid = FirestoreCompatIds.usuarioUid;
@@ -368,17 +379,32 @@ class _PartidaDetalhePageState extends State<PartidaDetalhePage> {
           final visitantePublico = p.publica && !souParticipante;
           final podeEditarEscalacao =
               partidaAberta && (souOrganizador || equipeCapitao != null);
-          final podeEntrar = p.publica &&
-              partidaAberta &&
-              _meuId != null &&
-              !jaEstou &&
-              !_timesCompletos(p);
+          final aceitaInscricoes = p.aceitaInscricoesEm(DateTime.now());
+          final podeEntrar = aceitaInscricoes && _meuId != null && !jaEstou;
           final podeSair =
               partidaAberta && !souOrganizador && meuMembro?.id != null;
 
           return ListView(
             padding: const EdgeInsets.all(20),
             children: [
+              if (aceitaInscricoes && (souOrganizador || podeEntrar)) ...[
+                FilledButton.icon(
+                  onPressed: souOrganizador
+                      ? () => _convidarWhatsApp(p)
+                      : (_entrando ? null : () => _entrarNaPartida(p)),
+                  icon: Icon(
+                    souOrganizador ? Icons.person_add_alt_1 : Icons.login,
+                  ),
+                  label: Text(
+                    souOrganizador
+                        ? 'Convidar para preencher ${p.vagasAbertas} ${p.vagasAbertas == 1 ? 'vaga' : 'vagas'}'
+                        : (_entrando
+                            ? 'Confirmando vaga…'
+                            : 'Entrar nesta partida'),
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
               AppCard(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -437,7 +463,11 @@ class _PartidaDetalhePageState extends State<PartidaDetalhePage> {
                           p.publica
                               ? Icons.travel_explore
                               : Icons.verified_user,
-                          p.publica ? 'Entrada aberta' : 'Acesso privado',
+                          !p.publica
+                              ? 'Acesso privado'
+                              : aceitaInscricoes
+                                  ? 'Entrada aberta'
+                                  : 'Inscrições fechadas',
                         ),
                         _metaChip(
                           Icons.sports_score_outlined,
@@ -555,14 +585,6 @@ class _PartidaDetalhePageState extends State<PartidaDetalhePage> {
                   ),
                   icon: const Icon(Icons.account_balance_wallet_outlined),
                   label: const Text('Rateio e pagamentos'),
-                ),
-              ],
-              if (podeEntrar) ...[
-                const SizedBox(height: 12),
-                ElevatedButton.icon(
-                  onPressed: () => _entrarNaPartida(p),
-                  icon: const Icon(Icons.login_outlined),
-                  label: const Text('Entrar nesta partida'),
                 ),
               ],
               if (podeSair) ...[
