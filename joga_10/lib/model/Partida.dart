@@ -110,6 +110,22 @@ class Partida {
     return formato == '7x7' ? 7 : 5;
   }
 
+  int get vagasAbertas {
+    final vagasTime1 = jogadoresPorTime - time1.length;
+    final vagasTime2 = jogadoresPorTime - time2.length;
+    final vagasPorTime =
+        (vagasTime1 > 0 ? vagasTime1 : 0) + (vagasTime2 > 0 ? vagasTime2 : 0);
+    final vagasTotais = jogadoresPorTime * 2 - membros.length;
+    if (vagasTotais <= 0) return 0;
+    return vagasPorTime < vagasTotais ? vagasPorTime : vagasTotais;
+  }
+
+  bool aceitaInscricoesEm(DateTime agora) =>
+      publica &&
+      status == PartidaStatus.agendada &&
+      dataHora.isAfter(agora) &&
+      vagasAbertas > 0;
+
   String get unidadePlacar => isVolei ? 'sets' : 'gols';
   bool get temPlacar => placarTime1 != null && placarTime2 != null;
   bool get recorrente => recorrencia != 'NENHUMA';

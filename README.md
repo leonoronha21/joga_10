@@ -39,6 +39,30 @@ flutter run --dart-define=JOGA10_BACKEND=emulator
 flutter run --dart-define=JOGA10_BACKEND=demo
 ```
 
+## Encontrar partida ou completar o time
+
+- **Quero jogar:** abra Partidas, use a aba pública e filtre por modalidade ou
+  pelo nome/local. Abra um jogo futuro com vaga, confira horário e local e toque
+  em participar. Não é necessário já ter um time.
+- **Preciso de jogadores:** abra Partidas e crie uma partida. Escolha
+  **Pública** para aparecer na busca; use **Privada** para manter o convite
+  restrito. Informe uma data futura e a capacidade. Após salvar, abra o convite
+  pelo detalhe da partida e compartilhe pelo canal que preferir.
+- A prévia do site não compartilha dados com o app. As operações reais no app
+  continuam usando o Firebase Auth e as regras existentes.
+
+### Aceite em ambiente de teste
+
+1. Use `JOGA10_BACKEND=demo` para ver os dois fluxos sem dados reais. Use
+   `JOGA10_BACKEND=emulator` para conferir duas contas de teste independentes.
+2. Com a conta organizadora, crie uma partida pública futura com vagas.
+   Confira o detalhe, a disponibilidade e o convite.
+3. Com a outra conta, encontre e entre na partida; confira a vaga decrementada
+   e que é possível sair. Partidas privadas, passadas e lotadas não devem
+   aparecer no catálogo público.
+4. Para release, repita o fluxo em homologação autenticada; não use o Firebase
+   de produção como ambiente de teste.
+
 ## Verificar
 
 ```powershell
