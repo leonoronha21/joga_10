@@ -55,7 +55,9 @@ class _PartidasPageState extends State<PartidasPage> {
     }
   }
 
-  void _recarregar() => setState(() => _futuro = _carregar());
+  void _recarregar() => setState(() {
+        _futuro = _carregar();
+      });
 
   void _selecionarFiltro(String filtro) {
     if (_filtro == filtro) return;

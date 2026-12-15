@@ -7,10 +7,11 @@ import 'package:joga_10/model/Usuario.dart';
 import 'package:joga_10/pages/partidas_page.dart';
 import 'package:joga_10/services/local_demo_data.dart';
 import 'package:joga_10/services/sessao.dart';
-import 'package:joga_10/theme/app_theme.dart';
+import 'package:intl/date_symbol_data_local.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  setUpAll(() => initializeDateFormatting('pt_BR'));
   testWidgets('jogador encontra vagas e organizador abre a publicação', (
     tester,
   ) async {
@@ -28,7 +29,7 @@ void main() {
     await tester.pumpWidget(
       AppDependenciesScope(
         dependencies: deps,
-        child: MaterialApp(theme: AppTheme.light, home: const PartidasPage()),
+        child: const MaterialApp(home: PartidasPage()),
       ),
     );
     await tester.pumpAndSettle();
@@ -100,9 +101,8 @@ void main() {
     await tester.pumpWidget(
       AppDependenciesScope(
         dependencies: deps,
-        child: MaterialApp(
-          theme: AppTheme.light,
-          home: const PartidasPage(),
+        child: const MaterialApp(
+          home: PartidasPage(),
         ),
       ),
     );

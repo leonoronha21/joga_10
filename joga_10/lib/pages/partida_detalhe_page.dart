@@ -463,7 +463,11 @@ class _PartidaDetalhePageState extends State<PartidaDetalhePage> {
                           p.publica
                               ? Icons.travel_explore
                               : Icons.verified_user,
-                          p.publica ? 'Entrada aberta' : 'Acesso privado',
+                          !p.publica
+                              ? 'Acesso privado'
+                              : aceitaInscricoes
+                                  ? 'Entrada aberta'
+                                  : 'Inscrições fechadas',
                         ),
                         _metaChip(
                           Icons.sports_score_outlined,
